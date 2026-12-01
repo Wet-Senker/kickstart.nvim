@@ -1641,7 +1641,7 @@ M._remember_ignored_duplicates = remember_ignored_duplicates
 M._pending_duplicate_rewrites = {}
 M._pending_duplicate_neutralizations = {}
 
-local function check_duplicate_stage(buf, codes, stage, done, existing_file, review_agenda)
+local function check_duplicate_stage(buf, codes, stage, done, existing_file, review_agenda, without_calendar)
   if not vim.api.nvim_buf_is_valid(buf) then
     if done then done(false) end
     return
@@ -1709,7 +1709,7 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
   workflow_log.diagnostic(buf, 'Doublurecontrole · Web', {
     status = skip_web and 'reused' or 'checking', reason = web_status, request_mode = stage,
   })
-  if existing_file then table.insert(command, '--skip-agenda') end
+  if existing_file or without_calendar then table.insert(command, '--skip-agenda') end
   for _, key in ipairs(stage ~= 'hercontroleren' and ignored_duplicate_keys(buf) or {}) do
     table.insert(command, "--ignore-key")
     table.insert(command, key)
@@ -2185,13 +2185,14 @@ end
 -- Eén asynchrone toegang tot de Python-resolver. De editor dupliceert de
 -- verspreidingsgebiedentabel dus niet en de hoofdthread blijft ook op oudere
 -- Macs vrij.
-local function resolve_editions_for_content(buf, content, done, review_only)
+local function resolve_editions_for_content(buf, content, done, review_only, without_calendar)
   local tmp = vim.fn.tempname() .. ".md"
   vim.fn.writefile(vim.split(content, "\n", { plain = true }), tmp)
   local job = start_buffer_job(buf, 'Artikel · Edities bepalen')
   local command = review_only
     and { pubble_duplicates_command, tmp, '--resolve-editions', '--json', '--require-article-boundary' }
     or { pubble_send, tmp, '--resolve-editions', '--require-article-boundary' }
+  if without_calendar and not review_only then table.insert(command, '--without-calendar') end
   workflow_system(
     command,
     { text = true },
@@ -6070,6 +6071,11 @@ function M._notify_publication_preflight_failure(buf, reason)
     { buf = buf, immediate = true, notice_key = 'publication-preflight' })
 end
 
+local function calendar_skip_source(buf)
+  local revision = M._duplicate_review_revision(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  return { body = revision[3], calendar = revision[4] }
+end
+
 function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
   local buf = target_buf or vim.api.nvim_get_current_buf()
   if not vim.api.nvim_buf_is_valid(buf) then return end
@@ -6228,7 +6234,12 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     end
   end
 
-  local calendar_action, calendar_body = calendar_decision_before_send(buf)
+  local chosen_skip = vim.b[buf].publication_calendar_skip
+  local without_calendar = vim.b[buf].recovery_without_calendar == true
+    or (chosen_skip ~= nil and vim.deep_equal(chosen_skip, calendar_skip_source(buf)))
+  if not without_calendar then vim.b[buf].publication_calendar_skip = nil end
+  local calendar_action, calendar_body
+  if not without_calendar then calendar_action, calendar_body = calendar_decision_before_send(buf) end
   if calendar_action == "inspect" then
     local revisions = require('buffer_revision')
     local source = revisions.capture(buf)
@@ -6261,8 +6272,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
   -- Review before staging, so saved exclusions and q/n are included in this
   -- same send. aw already supplied publication intent; import/ad did not.
   local review_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  local review_calendar = has_calendar_section(review_lines)
-      and vim.b[buf].skip_calendar_once ~= true
+  local review_calendar = not without_calendar and has_calendar_section(review_lines)
   if not agenda_reviewed and (review_calendar or not duplicate_check_is_current(buf)) then
     if vim.trim(table.concat(review_lines, '\n')) == '' then
       notifications.notify('Huidig buffer is leeg', vim.log.levels.ERROR)
@@ -6328,16 +6338,15 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           end
           M.pubble_send(buf, true, true)
         end)
-      end, nil, review_calendar)
-    end)
+      end, nil, review_calendar, without_calendar)
+    end, false, without_calendar)
     return
   end
 
-  -- Eénmalige keuze uit de agenda-waarschuwing. De buffer zelf blijft intact;
-  -- alleen het tijdelijke Pubble-bestand wordt zonder kalenderdata verwerkt.
-  local skip_calendar = vim.b[buf].skip_calendar_once == true
+  -- De tijdelijke keuze volgt de verzending, inclusief herstel. Een
+  -- duurzame `agenda: nee` blijft de afzonderlijke artikelkeuze.
+  local skip_calendar = without_calendar
     or _agenda_mode_from_lines(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) == 'off'
-  vim.b[buf].skip_calendar_once = nil
 
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   -- Bewaak vanaf de revisie waaruit het tijdelijke verzendbestand ontstaat,
@@ -6712,6 +6721,8 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         elseif action == 'dates' then
           vim.b[buf].publication_review_state = nil
           vim.b[buf].event_review_state = nil
+        elseif action == 'cancel' then
+          vim.b[buf].publication_calendar_skip = nil
         end
         discard_unpublished_temp()
         if action == 'dates' then notifications.schedule(function() M.pubble_send(buf) end) end
@@ -6780,6 +6791,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             if ready then
               notifications.schedule(function() M.pubble_send(buf) end)
             else
+              vim.b[buf].publication_calendar_skip = nil
               notify_workflow(err or 'Verzending geannuleerd bij de krantdeadlinecontrole.', vim.log.levels.WARN)
             end
           end)
@@ -6892,7 +6904,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         -- aangemaakt: dan bestaan articleJoinId, web-URL en media-ID. Pubble
         -- opent en het archief verhuist pas nadat ook deze stap klaar is.
         if result.code == 0 and not event_checked then
-          if suppress_event_followups or not file_has_event_sections() then
+          if skip_calendar or suppress_event_followups or not file_has_event_sections() then
             handle_send_result(result, true, nil)
             return
           end
@@ -7073,6 +7085,8 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             vim.b[buf].failed_send_file = nil
             vim.b[buf].publication_review_state = nil
             vim.b[buf].event_review_state = nil
+            vim.b[buf].publication_calendar_skip = nil
+            vim.b[buf].recovery_without_calendar = nil
             vim.b[buf].skip_newspaper_editions = nil
             vim.b[buf].late_newspaper_decision = nil
 
@@ -7161,7 +7175,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     end
 
     execute_send = function()
-      send_attempt = publication_recovery.begin_attempt(buf, temp_file)
+      send_attempt = publication_recovery.begin_attempt(buf, temp_file, skip_calendar)
       if not send_attempt then vim.b[buf].publication_in_progress = false; return end
       ai_system(cmd, { text = true }, function(result)
         handle_send_result(result, false, nil)
@@ -7247,6 +7261,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
               vim.b[buf].publication_in_progress = false
               discard_unpublished_temp()
               if err == AI_CANCELLED then
+                vim.b[buf].publication_calendar_skip = nil
                 notify_workflow(
                   "Controleren van kranttijdversies geannuleerd.",
                   vim.log.levels.INFO
@@ -7280,7 +7295,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       end)
     end
 
-    if not suppress_event_followups and has_unreviewed_reminder() then
+    if not skip_calendar and not suppress_event_followups and has_unreviewed_reminder() then
       after_duplicate_check(function()
         event_prepare(buf, temp_file, display_dates, resolved_editions, function(ok, err, prepared)
           vim.b[buf].publication_in_progress = false
@@ -7618,6 +7633,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           and #vim.b[buf].skip_newspaper_editions == #resolved.editions
       local function after_deadline_review(accepted)
       if not accepted then
+        vim.b[buf].publication_calendar_skip = nil
         discard_unpublished_temp()
         notify_workflow("Verzending geannuleerd.", vim.log.levels.INFO)
         return
@@ -7634,12 +7650,20 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         local missing_label = table.concat(calendar_missing, ", ")
         local publish_without = "Web en print toch plaatsen"
         local complete_article = "Bericht aanvullen"
+        vim.b[buf].calendar_send_review_pending = true
         vim.ui.select({ publish_without, complete_article }, {
           prompt = "Agenda-item niet geplaatst — ontbreekt: " .. missing_label .. ". Wat wil je doen?",
+          source_buf = buf,
         }, function(choice)
+          if not vim.api.nvim_buf_is_valid(buf) then return end
+          vim.b[buf].calendar_send_review_pending = false
+          if not require('buffer_revision').matches(buf, staged_input_tick) then
+            notify_workflow("Artikel gewijzigd tijdens de agendakeuze. Druk opnieuw <leader>aw.", vim.log.levels.WARN, { buf = buf })
+            return
+          end
           if choice == publish_without then
-            vim.b[buf].skip_calendar_once = true
-            M.pubble_send(buf)
+            vim.b[buf].publication_calendar_skip = calendar_skip_source(buf)
+            M.pubble_send(buf, true, agenda_reviewed)
           elseif choice == complete_article then
             notifications.notify(
               "Vul de ontbrekende gegevens aan onder ## Kalender en druk daarna opnieuw <leader>aw.",
@@ -7717,6 +7741,9 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
 
       local function finish_planning(choice)
         if M._finish_publication_planning(buf, planning_generation) then
+          if choice == "cancelled" or choice == "priority_failed" then
+            vim.b[buf].publication_calendar_skip = nil
+          end
           workflow_log.decision(
             buf,
             "Publicatieplanning",

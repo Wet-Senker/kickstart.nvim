@@ -42,6 +42,9 @@ end
 
 local function save_marker(buf, record)
   record.layout_export = layout_export.pending(buf)
+  if not record.completed and vim.b[buf].recovery_without_calendar == true then
+    record.without_calendar = true
+  end
   local path = marker_path(buf)
   local ok = write_marker(path, record)
   if ok then vim.b[buf].publication_recovery_marker = path else
@@ -53,16 +56,18 @@ end
 
 -- Clientbinding: vóór iedere externe write moet de bron naar exact het
 -- statusbestand verwijzen. Geen domeinstate of ID-merge in de editor.
-function M.begin_attempt(buf, file)
+function M.begin_attempt(buf, file, without_calendar)
   local path = marker_path(buf) or (file .. '.pubble-recovery.json')
   if running[canonical(file)] then return nil end
   if not write_marker(path, { version = 1, completed = false,
-      recovery_name = vim.fn.fnamemodify(file, ':t'), layout_export = layout_export.pending(buf) }) then
+      recovery_name = vim.fn.fnamemodify(file, ':t'), layout_export = layout_export.pending(buf),
+      without_calendar = without_calendar == true or nil }) then
     notifications.workflow('Verzending gestopt: de herstelverwijzing kon niet worden opgeslagen. Er is niets naar Pubble gestuurd.', vim.log.levels.ERROR)
     return nil
   end
   local attempt = { marker = path, file = file, buf = buf }
   vim.b[buf].publication_recovery_marker = path
+  vim.b[buf].recovery_without_calendar = without_calendar == true or nil
   running[canonical(file)] = attempt
   return attempt
 end
@@ -79,6 +84,7 @@ function M.release_unpublished(buf, file)
   if not ok or record.completed or record.recovery_name ~= vim.fn.fnamemodify(file, ':t') then return false end
   if vim.fn.delete(path) ~= 0 then return false end
   vim.b[buf].publication_recovery_marker = nil
+  vim.b[buf].recovery_without_calendar = nil
   return true
 end
 
@@ -98,6 +104,9 @@ local function load_conflict(buf)
   if record.layout_export ~= nil and not layout_export.valid_plan(record.layout_export) then
     return { invalid = true }
   end
+  if record.without_calendar ~= nil and type(record.without_calendar) ~= 'boolean' then
+    return { invalid = true }
+  end
   if record.completed == true then
     local archive = record.archive_path
     if archive ~= nil and (type(archive) ~= 'string' or not archive:match('^/.*%.md$')) then
@@ -108,7 +117,8 @@ local function load_conflict(buf)
   local name = record.recovery_name
   if type(name) ~= 'string' or name == '' or vim.fn.fnamemodify(name, ':t') ~= name
       or not name:match('%.md$') then return { invalid = true } end
-  return { file = paths.inbox() .. '/' .. name, layout_export = record.layout_export }
+  return { file = paths.inbox() .. '/' .. name, layout_export = record.layout_export,
+    without_calendar = record.without_calendar }
 end
 
 function M.preserve_published_edits(buf, archive_path)
@@ -123,7 +133,7 @@ function M.restore(buf, file, expected_tick, keep_file)
   if keep_file then vim.b[buf].failed_send_file = file end
   local ok, lines = pcall(vim.fn.readfile, file)
   if not ok then
-    vim.b[buf].failed_send_conflict = { file = file }
+    vim.b[buf].failed_send_conflict = { file = file, without_calendar = vim.b[buf].recovery_without_calendar }
     save_marker(buf, { version = 1, completed = false, recovery_name = vim.fn.fnamemodify(file, ':t') })
     log.diagnostic(buf, 'Publicatie · Herstel', { status = 'failed', reason = 'recovery_file_missing' })
     notifications.workflow('Herstelbestand kon niet worden gelezen; de huidige tekst is behouden.', vim.log.levels.ERROR)
@@ -133,7 +143,7 @@ function M.restore(buf, file, expected_tick, keep_file)
     -- Cruciaal: ook de volgende aw mag deze ID-state niet opnieuw met de
     -- actuele, maar ID-loze bron overschrijven.
     vim.b[buf].failed_send_file = file
-    vim.b[buf].failed_send_conflict = { file = file }
+    vim.b[buf].failed_send_conflict = { file = file, without_calendar = vim.b[buf].recovery_without_calendar }
     save_marker(buf, { version = 1, completed = false, recovery_name = vim.fn.fnamemodify(file, ':t') })
     log.diagnostic(buf, 'Publicatie · Herstel', { status = 'blocked', reason = 'buffer_changed' })
     notifications.workflow(
@@ -173,12 +183,14 @@ function M.review_conflict(buf)
     -- bewaren. Dat bestand is zelf de autoriteit, niet een ID-loze oude bron.
     vim.b[buf].failed_send_file = conflict.file
     vim.b[buf].failed_send_conflict = nil
+    vim.b[buf].recovery_without_calendar = conflict.without_calendar == true or nil
     return false
   end
   if conflict.file and not vim.b[buf].failed_send_conflict
       and vim.b[buf].failed_send_file == conflict.file
       and revisions.matches(buf, vim.b[buf].publication_recovery_synced_revision
         or vim.b[buf].publication_recovery_synced_tick) then
+    vim.b[buf].recovery_without_calendar = conflict.without_calendar == true or nil
     return false
   end
   if conflict.completed then
@@ -241,6 +253,7 @@ function M.review_conflict(buf)
     vim.api.nvim_buf_set_lines(target, 0, -1, false, vim.fn.readfile(file))
   end
   vim.b[target].failed_send_file = file
+  vim.b[target].recovery_without_calendar = conflict.without_calendar == true or nil
   vim.b[target].publication_recovery_marker = vim.b[buf].publication_recovery_marker
   -- Dit is een client-uitvoerplan, geen Pubble-ID-merge. Neem ook het
   -- duurzame plan mee wanneer de oorspronkelijke sessie al gesloten is.
