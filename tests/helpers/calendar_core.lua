@@ -3,7 +3,8 @@
 return function(fake)
   local native = vim.system
   return function(command, options, done)
-    if command[2] == '-m' and command[3] == 'texttools.calendar_preparation' then
+    if command[2] == '-m'
+        and (command[3] == 'texttools.calendar_preparation' or command[3] == 'texttools.calendar_signal') then
       return native(command, options, done)
     end
     return fake(command, options, done)

@@ -5,7 +5,6 @@
 
 local M = {}
 
-M.CALENDAR_THRESHOLD = 8
 M.EMERGENCY_THRESHOLD = 6
 M.RUBRIC_PROMPT_THRESHOLD = 70
 M.RUBRIC_AUTO_THRESHOLD = 100
@@ -44,46 +43,6 @@ local function result(fields)
   return fields
 end
 
--- Tel afzonderlijke kalenderdatums zonder dezelfde datum dubbel te tellen als
--- die zowel in een kop als in de body terugkomt. Dit blijft bewust een snelle
--- lokale veiligheidscheck: Nederlandse maanddatums en gangbare numerieke
--- datums zijn voldoende voor de importwaarschuwing.
-function M.calendar_date_count(text)
-  local t = type(text) == 'string' and text:lower() or ''
-  local seen = {}
-
-  local function add_date(day, month)
-    day, month = tonumber(day), tonumber(month)
-    if day and month and day >= 1 and day <= 31 and month >= 1 and month <= 12 then
-      seen[('%02d-%02d'):format(month, day)] = true
-    end
-  end
-
-  for month_name, month_number in pairs(MONTHS) do
-    local pattern = '%f[%d](%d%d?)%s+' .. month_name .. '%f[%A]'
-    for day in t:gmatch(pattern) do
-      add_date(day, month_number)
-    end
-  end
-
-  for _, pattern in ipairs({
-    '%f[%d]%d%d%d%d[-/](%d%d?)[-/](%d%d?)%f[%D]',
-    '%f[%d](%d%d?)[-/.](%d%d?)[-/.]%d%d%d%d%f[%D]',
-  }) do
-    for first, second in t:gmatch(pattern) do
-      if pattern:find('^%%f%[%%d%]%%d%%d%%d%%d') then
-        add_date(second, first)
-      else
-        add_date(first, second)
-      end
-    end
-  end
-
-  local count = 0
-  for _ in pairs(seen) do count = count + 1 end
-  return count
-end
-
 local WEEKDAYS = {
   'maandag', 'dinsdag', 'woensdag', 'donderdag',
   'vrijdag', 'zaterdag', 'zondag',
@@ -113,174 +72,6 @@ function M.agenda_page_day_header_count(text)
     if is_agenda_day_header(line) then count = count + 1 end
   end
   return count
-end
-
-local function calendar_detection(text)
-  local t = text:lower()
-  local score = 0
-  local evidence = {}
-
-  for _, phrase in ipairs({
-    'op het programma', 'staat op het programma',
-    'vindt plaats', 'wordt gehouden', 'begint om', 'start om', 'eindigt om',
-    'de deuren gaan open', 'de zaal gaat open',
-    'inloop vanaf', 'verzamelen om', 'vertrek om',
-    'aansluitend is er', 'na afloop',
-    'opgeven kan', 'reserveren via',
-    'kaarten via', 'kaarten verkrijgbaar', 'tickets zijn verkrijgbaar',
-    'de entree bedraagt', 'toegang bedraagt', 'deelname kost',
-    'beperkt aantal plaatsen', 'vol is vol',
-    'voor alle leeftijden', 'jong en oud',
-    'vrije inloop', 'zonder aanmelding',
-    'kijk voor meer informatie',
-    'iedereen kan deelnemen', 'iedereen kan binnenlopen',
-    'onder begeleiding van',
-  }) do
-    if t:find(phrase, 1, true) then
-      score = score + 3
-      add_evidence(evidence, 'evenementfrase: ' .. phrase)
-    end
-  end
-
-  local event_action = false
-  local event_action_text = t:gsub('(%d%d?)%.(%d%d)', '%1:%2')
-  for _, action in ipairs({ 'geeft', 'houdt', 'organiseert', 'verzorgt', 'presenteert' }) do
-    local _, action_end = event_action_text:find('%f[%a]' .. action .. '%f[%A]')
-    if action_end then
-      local window = event_action_text:sub(action_end + 1, action_end + 101)
-        :match('^[^%.%!%?\n]*') or ''
-      for _, activity in ipairs({
-        'concert%f[%A]', '%f[%a]lezing%f[%A]', '%f[%a]workshop%f[%A]',
-        '%f[%a]voorstelling%f[%A]', '%f[%a]optreden%f[%A]',
-        '%f[%a]bijeenkomst%f[%A]', '%f[%a]open%s+dag%f[%A]',
-      }) do
-        if window:find(activity) then
-          event_action = true
-          break
-        end
-      end
-    end
-    if event_action then break end
-  end
-  if event_action then
-    score = score + 3
-    add_evidence(evidence, 'werkwoord met activiteit')
-  end
-
-  if t:find('om%s+%d%d?[%.:]%d%d') or t:find('%d%d?[%.:]%d%d%s*uur') then
-    score = score + 3
-    add_evidence(evidence, 'kloktijd')
-  end
-  if t:find('van%s+%d%d?[%.:]%d%d%s+tot') then
-    score = score + 3
-    add_evidence(evidence, 'tijdvenster')
-  end
-  if t:find('vanaf%s+%d%d?[%.:]%d%d') then
-    score = score + 2
-    add_evidence(evidence, 'begintijd')
-  end
-  if t:find('aanvang%s+%d%d?') then
-    score = score + 2
-    add_evidence(evidence, 'aanvang')
-  end
-
-  for _, day in ipairs({
-    'maandag', 'dinsdag', 'woensdag', 'donderdag',
-    'vrijdag', 'zaterdag', 'zondag',
-  }) do
-    if t:find(day .. '%s+%d')
-        or t:find(day .. 'ochtend%s+%d')
-        or t:find(day .. 'middag%s+%d')
-        or t:find(day .. 'avond%s+%d')
-        or t:find(day .. 'nacht%s+%d') then
-      score = score + 2
-      add_evidence(evidence, 'weekdag met datum')
-      break
-    end
-  end
-
-  if t:find('elke%s+%a') or t:find('iedere%s+%a')
-      or t:find('wekelijks%s+op') or t:find('maandelijks%s+op') then
-    score = score + 2
-    add_evidence(evidence, 'herhalend tijdspatroon')
-  end
-
-  if t:find('van%s+%d%d?%s+%a+%s+tot%s+en%s+met') then
-    score = score + 2
-    add_evidence(evidence, 'datumbereik')
-  end
-  if t:find('%d%d?%s+%a+%s+%d%d%d%d') then
-    score = score + 2
-    add_evidence(evidence, 'volledige datum')
-  end
-
-  local has_complex_date_range =
-    t:find('van%s+%a+%s+%d%d?%s+%a+%s+tot%s+en%s+met%s+%a+%s+%d%d?') ~= nil
-    or t:find('van%s+%d%d?%s+%a+%s+tot%s+en%s+met%s+%d%d?') ~= nil
-    or t:find('van%s+%d%d?%s+tot%s+en%s+met%s+%d%d?%s+%a+') ~= nil
-
-  local access = 0
-  for _, word in ipairs({
-    'aanmelden', 'inschrijven', 'reserveren', 'kaartjes', 'tickets',
-    'gratis', 'entree', 'kosten', 'deelname', 'opgeven',
-    'voorverkoop', 'aanmelding', 'inschrijving', 'reservering',
-  }) do
-    if t:find(word) and access < 4 then
-      access = access + 1
-      add_evidence(evidence, 'deelname/toegang')
-    end
-  end
-  score = score + access
-
-  local activity_count = 0
-  for _, word in ipairs({
-    'concert', 'lezing', 'workshop', 'tentoonstelling', 'expositie',
-    'bijeenkomst', 'evenement', 'festival', 'excursie', 'wandeling',
-    'cursus', 'training', 'presentatie', 'optreden', 'uitvoering',
-    'voorstelling', 'theater', 'markt', 'toernooi', 'samenzang',
-    'kerkdienst', 'filmavond', 'informatieavond', 'proeverij',
-    'benefiet', 'jubileum', 'herdenking', 'clinic', 'rondleiding',
-    'speurtocht', 'fietstocht', 'rondvaart', 'repetitie', 'open dag',
-    'kunstweekend',
-  }) do
-    if t:find(word) then
-      activity_count = activity_count + 1
-      add_evidence(evidence, 'activiteitstype: ' .. word)
-    end
-  end
-  if has_complex_date_range and activity_count > 0 then
-    score = score + 3
-    add_evidence(evidence, 'meerdaags evenement')
-  end
-  score = score + math.min(3, math.floor(activity_count / 2))
-
-  local explicitly_not_public = t:find('niet toegankelijk voor publiek', 1, true)
-    or t:find('besloten bijeenkomst', 1, true)
-    or t:find('besloten vergadering', 1, true)
-  local has_audience_signal = not explicitly_not_public and (
-    t:find('bezoeker') ~= nil
-    or t:find('deelnemer') ~= nil
-    or t:find('belangstellend') ~= nil
-    or t:find('publiek') ~= nil
-    or t:find('iedereen kan', 1, true) ~= nil
-    or t:find('%f[%a]is%s+welkom%f[%A]') ~= nil
-    or t:find('%f[%a]zijn%s+welkom%f[%A]') ~= nil
-    or t:find('bedoeld voor', 1, true) ~= nil
-    or t:find('vrij toegankelijk', 1, true) ~= nil
-  )
-  if activity_count == 0 and access == 0 and not has_audience_signal then
-    score = math.min(score, M.CALENDAR_THRESHOLD - 1)
-  end
-
-  return result({
-    id = 'calendar',
-    label = 'Kalender',
-    category = 'workflow',
-    policy = 'metadata',
-    points = score,
-    confidence = threshold_confidence(score, M.CALENDAR_THRESHOLD),
-    evidence = evidence,
-  })
 end
 
 local function emergency_detection(text)
@@ -509,7 +300,6 @@ local function leugenbankien_detection(text)
 end
 
 local DETECTORS = {
-  calendar_detection,
   emergency_detection,
   kamper_kiek_detection,
   hondenhoek_detection,
@@ -584,10 +374,6 @@ function M.rubric_decision(evaluation)
     return { action = 'auto', candidate = top, candidates = candidates }
   end
   return { action = 'confirm', candidate = top, candidates = candidates }
-end
-
-function M.calendar_signal_score(text)
-  return calendar_detection(text).points
 end
 
 function M.emergency_signal_score(text)

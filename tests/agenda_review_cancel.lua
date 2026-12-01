@@ -116,7 +116,7 @@ wait(function() return reconciled ~= nil end)
 assert(reconciled.status == 'removed' and text(buf):find('agenda: nee', 1, true))
 assert(not text(buf):find('## Kalender', 1, true))
 local before_replies = #replies
-ai._calendar_autodetect(buf, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+ai._calendar_autodetect(buf)
 drain()
 assert(#replies == before_replies, 'heropenen maakte een verwijderd kalenderblok opnieuw')
 

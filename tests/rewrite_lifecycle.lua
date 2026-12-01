@@ -123,7 +123,7 @@ for _, mode in ipairs { 1, 2 } do
     choices = choices + 1
     done(mode)
   end
-  vim.system = function(command, opts, callback)
+  vim.system = dofile('tests/helpers/calendar_core.lua')(function(command, opts, callback)
     if is_rewrite(command) then
       table.insert(commands, command_text(command))
       table.insert(inputs, opts.stdin)
@@ -137,7 +137,7 @@ for _, mode in ipairs { 1, 2 } do
       callback { code = 0, stdout = '', stderr = '' }
     end
     return {}
-  end
+  end)
   ai.rewrite_article_buffer()
   assert(vim.wait(1000, function() return choices == 1 end, 20))
   assert(#commands == (mode == 1 and 1 or 0), 'verkeerd aantal rewrite-AI-calls')

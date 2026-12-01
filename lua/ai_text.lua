@@ -1,6 +1,7 @@
 local M = {}
 local notifications = require("texttools_notify")
 local article_recognition = require("article_recognition")
+local calendar_recognition = require("calendar_recognition")
 local texttools_paths = require("texttools_paths")
 local pubble_duplicates = require("pubble_duplicates")
 local context_help = require("context_help")
@@ -1259,14 +1260,6 @@ M._rewrite_seo_context = rewrite_seo_context
 -- ---------------------------------------------------------------------------
 -- Deterministische kalenderdetectie. De centrale herkenningsmodule bezit de
 -- scorelogica; ai_text voert alleen de eventuele metadata-actie uit.
-local _CALENDAR_THRESHOLD = article_recognition.CALENDAR_THRESHOLD
-
-local function _calendar_signal_score(text)
-  return article_recognition.calendar_signal_score(text)
-end
-
-M._calendar_signal_score = _calendar_signal_score
-
 -- Importvragen gebruiken de native overlay, niet de fuzzy-pickerprovider.
 -- Ze vereisen een expliciet antwoord; Escape is geen afwijzing.
 -- Deze synchrone compatibiliteitshooks blijven injecteerbaar in tests.
@@ -3190,15 +3183,28 @@ local function post_full_article_rewrite(options)
   local function start_calendar_after_duplicate(codes)
     if not vim.api.nvim_buf_is_valid(buf) or already_has_calendar_section or agenda_denied then return end
     if vim.b[buf].calendar_autodetect_suppressed then return end
-    local cal_score = _calendar_signal_score(rewritten_body_str)
-    if not needs_calendar and cal_score < _CALENDAR_THRESHOLD then return end
-    -- Een vroegere analyse zonder resultaat is geen afwijzing. Na herschrijven
-    -- mag herkenning opnieuw proberen; eerst de actuele agenda vergelijken.
-    M._check_agenda_duplicates(buf, codes or {}, function(approved)
-      if not approved or not vim.api.nvim_buf_is_valid(buf)
-          or vim.b[buf].agenda_review_cancelled == true
-          or _agenda_mode_from_lines(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) == 'off' then return end
-      M._start_calendar_analysis(buf)
+    local calendar_body = vim.trim(rewritten_body_str)
+    if calendar_body == "" then return end
+    local generation = vim.b[buf].calendar_request_generation
+    local function still_current()
+      if not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].calendar_request_generation ~= generation
+          or vim.b[buf].calendar_autodetect_suppressed then return false end
+      local current = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      return editorial_body_text(current) == calendar_body
+        and not M._has_calendar_section(current) and _agenda_mode_from_lines(current) ~= 'off'
+    end
+    local function compare_agenda()
+      if not still_current() then return end
+      M._check_agenda_duplicates(buf, codes or {}, function(approved)
+        if approved and still_current() and vim.b[buf].agenda_review_cancelled ~= true then
+          M._start_calendar_analysis(buf)
+        end
+      end)
+    end
+    if needs_calendar then compare_agenda(); return end
+    if not still_current() then return end
+    calendar_recognition.inspect(buf, calendar_body, function(signals)
+      if signals and signals.candidate then compare_agenda() end
     end)
   end
 
@@ -4857,10 +4863,13 @@ local function calendar_decision_before_send(buf)
 
   local text = table.concat(lines, "\n")
   if text:find("=== AGENDAPAGINA ===", 1, true) then return "continue" end
-  local score = _calendar_signal_score(editorial_body_text(lines))
-  if score < _CALENDAR_THRESHOLD then return "continue" end
+  local body = editorial_body_text(lines)
+  if body == "" then return "continue" end
+  local signals = calendar_recognition.cached(buf, body)
+  if not signals then return "inspect", body end
+  if not signals.candidate then return "continue" end
 
-  local choice = M._calendar_send_confirm(score)
+  local choice = M._calendar_send_confirm(signals.score)
   if choice == 1 then return "generate" end
   if choice == 2 then
     M.reject_calendar(buf)
@@ -4935,10 +4944,10 @@ end
 
 -- Eén centrale importherkenning leest de buffer eenmaal en verdeelt daarna
 -- alleen de acties. De scoremodule zelf doet geen I/O, subprocess of AI.
-local function _calendar_autodetect(buf, lines, text, evaluation, after_prompt, reconciled)
+local function _calendar_autodetect(buf, reconciled)
   if not reconciled and M._calendar_transition_needed(buf) then
     M._calendar_transition(buf, 'reconcile', { seen = vim.b[buf].calendar_section_seen == true }, function(data)
-      if data then _calendar_autodetect(buf, nil, nil, nil, after_prompt, true) end
+      if data then _calendar_autodetect(buf, true) end
     end)
     return
   end
@@ -4946,11 +4955,8 @@ local function _calendar_autodetect(buf, lines, text, evaluation, after_prompt, 
   vim.b[buf].calendar_autodetect_done = true
   if vim.b[buf].calendar_ai_running then return end
 
-  lines = lines or vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  if #lines == 0 then return end
-  local visible_text = without_notes_text(lines)
-  if visible_text ~= (text or table.concat(lines, "\n")) then evaluation = nil end
-  text = visible_text
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local text = without_notes_text(lines)
 
   -- Een reeds voorbereide papieren agendapagina is per definitie geen
   -- website-agenda-item. Dit beschermt ook opnieuw geopende concepten.
@@ -4963,14 +4969,22 @@ local function _calendar_autodetect(buf, lines, text, evaluation, after_prompt, 
   local agenda_mode = _agenda_mode_from_lines(lines)
   if agenda_mode == "off" then return end
 
-  local detected = evaluation and evaluation.by_id and evaluation.by_id.calendar
-  local score = detected and detected.points or _calendar_signal_score(text)
-  if score >= _CALENDAR_THRESHOLD then
-    local date_count = article_recognition.calendar_date_count(text)
+  local body = editorial_body_text(lines)
+  if body == "" then return end
+  local generation = vim.b[buf].calendar_request_generation
+  calendar_recognition.inspect(buf, body, function(signals)
+    if not signals or not signals.candidate or not vim.api.nvim_buf_is_valid(buf)
+        or vim.b[buf].calendar_autodetect_suppressed or vim.b[buf].calendar_ai_running
+        or vim.b[buf].calendar_request_generation ~= generation then return end
+    local current = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    if has_calendar_section(current) or editorial_body_text(current) ~= body then return end
+    agenda_mode = _agenda_mode_from_lines(current)
+    if agenda_mode == "off" then return end
+    local score, date_count = signals.score, signals.date_count
     if agenda_mode == "auto" and date_count > 3 then
       vim.b[buf].calendar_autodetect_prompt_pending = true
       local choice = M._calendar_date_confirm(date_count)
-      if not vim.api.nvim_buf_is_valid(buf) then return true end
+      if not vim.api.nvim_buf_is_valid(buf) then return end
       vim.b[buf].calendar_autodetect_prompt_pending = false
       if choice == 1 then
         notify_workflow(
@@ -4989,15 +5003,14 @@ local function _calendar_autodetect(buf, lines, text, evaluation, after_prompt, 
           vim.log.levels.INFO
         )
       end
-      if after_prompt then after_prompt() end
-      return true
+      return
     end
     notify_workflow(
       string.format("Kalenderdetectie (score %d) — kalendermetadata wordt opgehaald.", score),
       vim.log.levels.INFO, { buf = buf, detail = true }
     )
     M._start_calendar_analysis(buf)
-  end
+  end)
 end
 
 -- Een afwijzing is een expliciete bufferbeslissing en mag later in dezelfde
@@ -5224,7 +5237,7 @@ M._column_recognition_runner = function(buf, body, done)
           done({}, nil)
           return
         end
-        done(payload.candidates, payload.embargo, payload.warnings)
+        done(payload.candidates, payload.embargo, payload.warnings, payload.calendar)
       end)
     end
   )
@@ -5343,7 +5356,8 @@ local function article_autodetect(buf)
   vim.b[buf].article_recognition_done = true
   vim.b[buf].pubble_duplicate_gate_pending = true
   local recognition_tick = vim.api.nvim_buf_get_changedtick(buf)
-  M._column_recognition_runner(buf, editorial_body_text(lines), function(column_candidates, embargo, import_warnings)
+  local inspected_body = editorial_body_text(lines)
+  M._column_recognition_runner(buf, inspected_body, function(column_candidates, embargo, import_warnings, signals)
     if not vim.api.nvim_buf_is_valid(buf) then return end
     local changed_while_inspecting = vim.api.nvim_buf_get_changedtick(buf) ~= recognition_tick
     -- Het embargosignaal hoort bij de oorspronkelijke importbody en blijft
@@ -5363,6 +5377,7 @@ local function article_autodetect(buf)
       notify_workflow("Artikel gewijzigd tijdens columnherkenning; herkenning overgeslagen. Kies zo nodig via <leader>kt.", vim.log.levels.INFO)
       return
     end
+    calendar_recognition.remember(buf, inspected_body, signals)
     -- De kern bepaalt inhoud en agenda-uitzonderingen. Alleen actuele,
     -- brongebonden adviezen tonen; oudere cores hebben dit optionele veld niet.
     if type(import_warnings) == 'table' then
@@ -5405,7 +5420,7 @@ local function article_autodetect(buf)
         if selected and selected.suppress_calendar then return end
         lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
         text = without_notes_text(lines)
-        _calendar_autodetect(buf, lines, text, article_recognition.evaluate(text))
+        _calendar_autodetect(buf)
         offer_sport_rubriek(buf, text)
       end)
     end)
@@ -6071,7 +6086,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
   if publication_recovery.review_conflict(buf) then return end
   -- Deze review bezit de voortzetting. Ook een automatisch hervat
   -- verzendverzoek mag haar niet inhalen wanneer haar laatste taak afmeldt.
-  if vim.b[buf].calendar_send_review_pending then return end
+  if vim.b[buf].calendar_send_review_pending or vim.b[buf].calendar_send_inspection_pending then return end
   if not calendar_reconciled and vim.bo[buf].modifiable and not vim.bo[buf].readonly
       and M._calendar_transition_needed(buf) and not vim.b[buf].publication_in_progress then
     M._calendar_transition(buf, 'reconcile', { seen = vim.b[buf].calendar_section_seen == true }, function(data)
@@ -6213,8 +6228,25 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     end
   end
 
-  local calendar_action = calendar_decision_before_send(buf)
-  if calendar_action == "generate" then
+  local calendar_action, calendar_body = calendar_decision_before_send(buf)
+  if calendar_action == "inspect" then
+    local revisions = require('buffer_revision')
+    local source = revisions.capture(buf)
+    if not confirm_send_safeguard(buf, source.lines) then return end
+    vim.b[buf].calendar_send_inspection_pending = true
+    calendar_recognition.inspect(buf, calendar_body, function(signals)
+      if not vim.api.nvim_buf_is_valid(buf) then return end
+      vim.b[buf].calendar_send_inspection_pending = false
+      if not revisions.matches(buf, source) then
+        notify_workflow('Artikel gewijzigd tijdens kalenderherkenning. Druk opnieuw <leader>aw.', vim.log.levels.WARN, { buf = buf })
+      elseif not signals then
+        notify_workflow('Kalenderherkenning kon niet worden afgerond. Druk opnieuw <leader>aw.', vim.log.levels.ERROR, { buf = buf })
+      else
+        M.pubble_send(buf, calendar_reconciled, agenda_reviewed)
+      end
+    end)
+    return
+  elseif calendar_action == "generate" then
     notify_workflow(
       "Agenda-item wordt eerst zichtbaar voorbereid; controleer het blok en druk daarna opnieuw <leader>aw.",
       vim.log.levels.INFO

@@ -20,7 +20,7 @@ vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 vim.fn.writefile(lines, source)
 
 local native_system = vim.system
-vim.system = function(command, _, done)
+vim.system = dofile('tests/helpers/calendar_core.lua')(function(command, _, done)
   assert(command[1]:match('pubble%-send$') and vim.tbl_contains(command, '--resolve-editions'),
     'de conceptroute startte onverwacht een externe actie')
   vim.schedule(function()
@@ -32,7 +32,7 @@ vim.system = function(command, _, done)
     } }
   end)
   return { kill = function() end }
-end
+end)
 
 local reviewed
 local dates = require 'publication_dates'

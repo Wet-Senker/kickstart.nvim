@@ -3,6 +3,7 @@
 -- Draai met:  nvim --headless -l tests/calendar_reject.lua
 
 local ai = require("ai_text")
+local recognition = require('calendar_recognition')
 
 local function eq(got, want, label)
   if got ~= want then
@@ -85,6 +86,12 @@ vim.list_extend(removed_block, { "", "---", "" })
 vim.api.nvim_buf_set_lines(removed, 0, -1, false, removed_block)
 vim.b[removed].cached_calendar_metadata = { "oude kalendercache" }
 local original_send_confirm = ai._calendar_send_confirm
+local function inspect(buf)
+  local body = ai._editorial_body_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  local result
+  recognition.inspect(buf, body, function(signals) result = signals end)
+  assert(vim.wait(1500, function() return result ~= nil end))
+end
 ai._calendar_send_confirm = function() error("verwijderd blok vroeg opnieuw om bevestiging") end
 eq(ai._calendar_decision_before_send(removed), "continue", "verwijderd blok")
 ai._calendar_send_confirm = original_send_confirm
@@ -99,6 +106,7 @@ assert(
 -- verzenden alsnog. Ja bereidt eerst zichtbaar voor; nee onthoudt de weigering.
 local late_yes = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(late_yes, 0, -1, false, article)
+inspect(late_yes)
 local asked_score
 ai._calendar_send_confirm = function(score)
   asked_score = score
@@ -109,12 +117,14 @@ assert(asked_score and asked_score >= 8, "late kalenderkandidaat kreeg geen vraa
 
 local late_no = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(late_no, 0, -1, false, article)
+inspect(late_no)
 ai._calendar_send_confirm = function() return 2 end
 eq(ai._calendar_decision_before_send(late_no), "continue", "late nee")
 eq(vim.api.nvim_buf_get_lines(late_no, 0, 1, false)[1], "agenda: nee", "late nee niet onthouden")
 
 local late_cancel = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(late_cancel, 0, -1, false, article)
+inspect(late_cancel)
 ai._calendar_send_confirm = function() return 0 end
 eq(ai._calendar_decision_before_send(late_cancel), "cancel", "late annuleren")
 assert(

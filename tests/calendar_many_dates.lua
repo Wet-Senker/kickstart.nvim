@@ -61,8 +61,8 @@ end
 
 local buf = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(many_dates_text(), '\n', { plain = true }))
-local prompted = ai._calendar_autodetect(buf)
-assert(prompted == true, 'kalenderdetectie rapporteerde de open vraag niet')
+ai._calendar_autodetect(buf)
+assert(vim.wait(1500, function() return asked_count ~= nil end), 'kalenderdetectie stelde de vraag niet')
 assert(asked_count == 4, 'bevestigingsvraag kreeg niet vier datums')
 local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 assert(lines[1] == 'agenda: nee', 'afwijzing is niet persistent in de buffer')

@@ -35,8 +35,9 @@ vim.api.nvim_buf_set_lines(quiet, 0, -1, false, {
 })
 local analysis = ai._start_calendar_analysis
 ai._start_calendar_analysis = function() error('privé-noot startte kalender-AI') end
-local raw = vim.api.nvim_buf_get_lines(quiet, 0, -1, false)
-ai._calendar_autodetect(quiet, raw, table.concat(raw, '\n'))
+ai._calendar_autodetect(quiet)
+assert(vim.wait(1500, function() return vim.b[quiet].calendar_signals ~= nil end))
+assert(vim.b[quiet].calendar_signals.result.candidate == false)
 ai._start_calendar_analysis = analysis
 
 local buf = vim.api.nvim_create_buf(false, true)

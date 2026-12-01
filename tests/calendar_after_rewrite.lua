@@ -5,7 +5,7 @@ local original_system = vim.system
 local starts, reviews, answer, metadata_calls = 0, 0, nil, 0
 local body = 'Concert\n\nKAMPEN - Op 18 november begint om 19.30 uur een concert in de kerk. '
   .. 'De toegang is gratis. Aanmelden kan via de website.'
-vim.system = function(cmd, _, done)
+vim.system = dofile('tests/helpers/calendar_core.lua')(function(cmd, _, done)
   if vim.tbl_contains(cmd, '--resolve-editions') then
     done { code = 0, stdout = vim.json.encode {
       editions = { 'B' }, names = { B = 'De Brug' }, has_explicit_editions = true,
@@ -16,7 +16,7 @@ vim.system = function(cmd, _, done)
     done { code = 0, stdout = '---\nshort_title: Concert\n---\n', stderr = '' }
   end
   return { kill = function() error('losse AI-taak gestopt') end }
-end
+end)
 ai._agenda_duplicate_candidates = function(_, _, done)
   reviews = reviews + 1
   done { version = 1, performed = true, candidates = { { editie = 'B', bestaand_titel = 'Concert' } } }

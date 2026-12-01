@@ -1,5 +1,16 @@
 local ai_text = require("ai_text")
-local recognition = require("article_recognition")
+local recognition = require("calendar_recognition")
+local buf = vim.api.nvim_create_buf(false, true)
+
+local function inspect(body)
+  local result
+  recognition.inspect(buf, body, function(signals) result = signals end)
+  assert(vim.wait(1500, function() return result ~= nil end), 'geen resultaat uit Python')
+  return result
+end
+
+local function score(text) return inspect(text).score end
+local function date_count(text) return inspect(text).date_count end
 
 local threshold = 8
 
@@ -59,39 +70,39 @@ wordt een bijdrage gevraagd voor de kosten.
 ]]
 
 assert(
-  ai_text._calendar_signal_score(kunstweekend) >= threshold,
+  score(kunstweekend) >= threshold,
   "expliciet meerdaags kunstweekend werd niet als kalenderkandidaat herkend"
 )
 assert(
-  ai_text._calendar_signal_score(wegafsluiting) < threshold,
+  score(wegafsluiting) < threshold,
   "meerdaagse wegafsluiting gaf een kalender-false-positive"
 )
 assert(
-  ai_text._calendar_signal_score(gewone_vergadering) < threshold,
+  score(gewone_vergadering) < threshold,
   "nieuwsverslag met datum en tijd gaf een kalender-false-positive"
 )
 assert(
-  ai_text._calendar_signal_score(wekelijkse_lessen) >= threshold,
+  score(wekelijkse_lessen) >= threshold,
   "herhalende lessen voor deelnemers werden niet als kalenderkandidaat herkend"
 )
 assert(
-  ai_text._calendar_signal_score(crk_voices) >= threshold,
+  score(crk_voices) >= threshold,
   "CRK Voices-jubileumconcert werd inhoudelijk niet als kalenderkandidaat herkend"
 )
 assert(
-  ai_text._calendar_signal_score(vakantiebijbelclub) >= threshold,
+  score(vakantiebijbelclub) >= threshold,
   "publiekssignaal 'zijn welkom' hief de veiligheidsbegrenzing niet op"
 )
 assert(
-  ai_text._calendar_signal_score(schoolkoor) >= threshold,
+  score(schoolkoor) >= threshold,
   "uitzwaaiconcert met zaterdagavond werd niet herkend"
 )
 assert(
-  ai_text._calendar_signal_score('Nieuwe medewerkers zijn welkom bij de organisatie.') < threshold,
+  score('Nieuwe medewerkers zijn welkom bij de organisatie.') < threshold,
   "een los welkom-signaal startte ten onrechte de kalenderdetectie"
 )
 assert(
-  ai_text._calendar_signal_score(
+  score(
     'De school hield zaterdagavond 12 september om 19.30 uur overleg over de kosten.'
   ) < threshold,
   "samengestelde weekdag maakte gewoon overleg tot kalenderkandidaat"
@@ -105,11 +116,11 @@ donderdag 27 augustus
 Nogmaals op dinsdag 25 augustus.
 ]]
 assert(
-  recognition.calendar_date_count(veel_data) == 4,
+  date_count(veel_data) == 4,
   "afzonderlijke datums werden niet correct geteld of een herhaling telde dubbel"
 )
 assert(
-  recognition.calendar_date_count("2026-08-24, 25/08/2026 en 26-08-2026") == 3,
+  date_count("2026-08-24, 25/08/2026 en 26-08-2026") == 3,
   "numerieke datums werden niet correct geteld"
 )
 
