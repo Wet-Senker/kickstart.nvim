@@ -239,16 +239,80 @@ local function image_files(path)
   return images
 end
 
-local function require_empty_inbox(photo_dir)
-  vim.fn.mkdir(photo_dir, 'p')
-  local images = image_files(photo_dir)
-  if #images == 0 then return true end
-  notifications.notify(
-    'Pubble-foto bevat al foto\'s: ' .. table.concat(images, ', ')
-      .. '\nVerwijder deze eerst om verwarring te voorkomen.',
-    vim.log.levels.WARN
-  )
-  return false
+-- De core bewaart de expliciete fotokeuze; Lua presenteert alleen de opties.
+local function with_rubric_photo(source, label, buf, done)
+  local inbox = require('texttools_paths').photos()
+  vim.fn.mkdir(inbox, 'p')
+  local images = image_files(inbox)
+  if #images == 0 then done({ path = source, source = 'standard' }); return true end
+  local revision = require('buffer_revision').capture(buf)
+  local choice = notifications.bind(buf, function()
+    return require('user_dialog').confirm(
+      label .. ': welke foto gebruiken?\n\nStandaardfoto: ' .. vim.fn.fnamemodify(source, ':t')
+        .. '\nPubble Inbox: ' .. table.concat(images, ', '),
+      '&Standaardfoto gebruiken\n&Foto uit Pubble Inbox gebruiken\n&Rubriek niet toepassen', 1, true)
+  end)()
+  if choice ~= 1 and choice ~= 2 then return false end
+  local filename
+  if choice == 2 then
+    if #images == 1 then filename = images[1]
+    else
+      local index = notifications.bind(buf, function()
+        return require('user_dialog').confirm('Welke Inboxfoto?', table.concat(images, '\n'), 1, true)
+      end)()
+      filename = images[index]
+      if not filename then return false end
+    end
+  end
+  if not require('buffer_revision').matches(buf, revision) then
+    notifications.notify('Artikel gewijzigd tijdens de fotokeuze; kies de rubriek opnieuw.', vim.log.levels.WARN, { buf = buf })
+    return false
+  end
+  local command = { require('texttools_commands').bin('python'), '-m', 'texttools.rubric_photo', '--standard-photo', source }
+  if filename then vim.list_extend(command, { '--inbox-filename', filename }) end
+  local input = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+  notifications.system(command, { text = true, stdin = input }, function(result)
+    notifications.schedule(function()
+      if not vim.api.nvim_buf_is_valid(buf) then return end
+      if not require('buffer_revision').matches(buf, revision) then
+        notifications.notify('Artikel gewijzigd tijdens fotovoorbereiding; niets toegepast.', vim.log.levels.WARN, { buf = buf })
+        done(nil); return
+      end
+      local ok, photo = pcall(vim.json.decode, result.stdout or '', { luanil = { object = true, array = true } })
+      if result.code ~= 0 or not ok or type(photo) ~= 'table' or photo.version ~= 1 then
+        notifications.notify('Rubriekfoto niet voorbereid: ' .. (result.stderr or ''), vim.log.levels.ERROR, { buf = buf })
+        done(nil); return
+      end
+      done(photo)
+    end)
+  end)
+  return true
+end
+
+local function add_rubric_photo(fm, photo)
+  if not photo.yaml_lines then return end
+  local last = #fm
+  while last > 1 and fm[last] ~= '---' do last = last - 1 end
+  local media, at
+  for index = 2, last - 1 do if fm[index] == 'media:' then media = index; break end end
+  if media then
+    at = media + 1
+    while at < last and (fm[at]:match('^%s') or fm[at] == '') do at = at + 1 end
+    local index = media + 1
+    while index < at do
+      if fm[index]:match('^  rubric_image:') then
+        table.remove(fm, index); at = at - 1
+        while index < at and fm[index]:match('^    ') do table.remove(fm, index); at = at - 1 end
+      else index = index + 1 end
+    end
+  else
+    at = last
+    table.insert(fm, at, 'media:'); at = at + 1
+    for _, key in ipairs({ 'caption', 'credit' }) do
+      if photo[key] then table.insert(fm, at, '  ' .. key .. ': ' .. vim.json.encode(photo[key])); at = at + 1 end
+    end
+  end
+  for _, line in ipairs(photo.yaml_lines) do table.insert(fm, at, line); at = at + 1 end
 end
 
 -- Strip YAML frontmatter (--- … ---) uit een tabel van regels.
@@ -870,7 +934,10 @@ function M.raadspraat_menu(target_buf, context, done)
       local naam = vim.fn.fnamemodify(photo_file, ':r')
       local photo_src = party_dir .. '/' .. photo_file
       local inbox = require('texttools_paths').photos()
-      if not require_empty_inbox(inbox) then return end
+      local choosing = with_rubric_photo(photo_src, 'Raadspraat', target_buf, function(chosen)
+      if not chosen then if done then done(false) end; return end
+      photo_src = chosen.path
+
 
       local bijschrift = 'Deze editie van Raadspraat is geschreven door ' .. naam .. ' van ' .. partij_in_bijschrift(party) .. '.'
       local working_title = 'z - RAADSPRAAT ' .. party .. ' ' .. naam
@@ -882,10 +949,12 @@ function M.raadspraat_menu(target_buf, context, done)
         '  working_title: "' .. working_title .. '"',
         '  priority: 1',
         'media:',
-        '  caption: "' .. bijschrift .. '"',
+        '  caption: ' .. vim.json.encode(chosen.caption or bijschrift),
         '---',
         '',
       }
+
+      add_rubric_photo(fm_lines, chosen, true)
 
       -- Template ({{body}} seam: existing buffer content stays in between)
       local template = {
@@ -919,7 +988,7 @@ function M.raadspraat_menu(target_buf, context, done)
       table.insert(header, 'b: ' .. bijschrift)
       append_visible_article(new_lines, header, article)
 
-      vim.api.nvim_buf_set_lines(target_buf, 0, -1, false, new_lines)
+      require('article_notices').replace_content(target_buf, new_lines)
       started = true
       local prepared = false
       mark_template_applied(target_buf, 'Raadspraat', function(success)
@@ -931,7 +1000,7 @@ function M.raadspraat_menu(target_buf, context, done)
       -- Foto's worden nu voorbereid; de actuele tekst wordt pas na een
       -- succesvolle <leader>aw door layout_export geschreven.
       local gn_dir = export_directory(week_prefix, 'gemeentenieuws')
-      local photo_ext = photo_file:match('%.([^%.]+)$') or 'jpg'
+      local photo_ext = photo_src:match('%.([^%.]+)$') or 'jpg'
 
       -- Zet de partij in de exportnaam. Anders krijgt elke raadspraat dezelfde
       -- vaste naam (1.raadspraatFOTO.txt) en overschrijft een tweede raadspraat
@@ -941,8 +1010,8 @@ function M.raadspraat_menu(target_buf, context, done)
       local party_slug = party:gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
       local export_base = '1.raadspraat_' .. party_slug .. 'FOTO'
 
-      -- Kopieer naar de schone fotomap zodat <leader>aw het beeld meeneemt.
-      if not copy_to_inbox(photo_src, inbox .. '/' .. photo_file) then return end
+      -- Copy photo to Pubble Inbox dropzone so <leader>aw picks it up automatically.
+      if not chosen.state and not copy_to_inbox(photo_src, inbox .. '/' .. photo_file) then return end
       if not prepare_layout_export(target_buf, {
         dir = gn_dir,
         txt_name = export_base .. '.txt',
@@ -956,11 +1025,13 @@ function M.raadspraat_menu(target_buf, context, done)
         'Raadspraat: ' .. naam .. ' (' .. party .. ')\n'
         .. '→ ' .. gn_dir .. '/' .. export_base .. '.txt\n'
         .. '→ ' .. gn_dir .. '/' .. export_base .. '.' .. photo_ext .. '\n'
-        .. '→ Pubble-foto/' .. photo_file .. '\n'
+        .. 'Gekozen foto: ' .. vim.fn.fnamemodify(photo_src, ':t') .. '\n'
         .. 'Tekst wordt na succesvolle <leader>aw definitief weggeschreven.',
         vim.log.levels.INFO,
         { annote = 'Rubriek', ttl = 12 }
       )
+      end)
+      if choosing then started = true end
     end)
   end)
   return started
@@ -1045,13 +1116,16 @@ function M.ondernemen_menu(target_buf, context, done)
 
     local naam_raw = vim.fn.fnamemodify(photo_file, ':r')  -- bestandsnaam zonder extensie
     local photo_src = base .. '/' .. photo_file
-    local photo_ext = photo_file:match('%.([^%.]+)$') or 'jpg'
+    local choosing = with_rubric_photo(photo_src, 'Ondernemen in Kampen', target_buf, function(chosen)
+    if not chosen then if done then done(false) end; return end
+    photo_src = chosen.path
+    local photo_ext = photo_src:match('%.([^%.]+)$') or 'jpg'
 
     -- Opzoeken in personen.md (case-insensitief)
     local info = personen[naam_raw:lower()] or {}
     local naam     = info.naam or naam_raw
     local functie  = info.functie or ''
-    local fotograaf = info.fotograaf or ''
+    local fotograaf = chosen.source == 'standard' and (info.fotograaf or '') or (chosen.credit or '')
 
     -- Zorg dat functie eindigt met een punt
     if functie ~= '' and not functie:match('%.$') then functie = functie .. '.' end
@@ -1065,10 +1139,10 @@ function M.ondernemen_menu(target_buf, context, done)
       '  working_title: "' .. working_title .. '"',
       '  priority: 1',
       'media:',
-      '  caption: "' .. bijschrift .. '"',
+      '  caption: ' .. vim.json.encode(chosen.caption or bijschrift),
     }
     if fotograaf ~= '' then
-      table.insert(fm_lines, '  credit: "' .. fotograaf .. '"')
+      table.insert(fm_lines, '  credit: ' .. vim.json.encode(fotograaf))
     end
     table.insert(fm_lines, '---')
     table.insert(fm_lines, '')
@@ -1085,9 +1159,9 @@ function M.ondernemen_menu(target_buf, context, done)
         .. 'publiceren we op [www.brugnieuws.nl](https://www.brugnieuws.nl) of eventueel in de volgende krant.',
     }
 
-    -- Waarschuw als er al foto's in Pubble-foto staan.
+    -- Waarschuw als er al foto's in de inbox staan (voorkomt verwarring met oude foto's).
     local inbox = require('texttools_paths').photos()
-    if not require_empty_inbox(inbox) then return end
+    add_rubric_photo(fm_lines, chosen, true)
 
     local buf_lines = vim.api.nvim_buf_get_lines(target_buf, 0, -1, false)
     local existing_header, article_lines = split_visible_article(buf_lines)
@@ -1096,15 +1170,15 @@ function M.ondernemen_menu(target_buf, context, done)
     for _, l in ipairs(fm_lines) do table.insert(new_lines, l) end
     local article = render_template(template, article_lines)
     append_visible_article(new_lines, with_default_edition(existing_header, 'B'), article)
-    vim.api.nvim_buf_set_lines(target_buf, 0, -1, false, new_lines)
+    require('article_notices').replace_content(target_buf, new_lines)
     started = true
     local prepared = false
     mark_template_applied(target_buf, 'Ondernemen in Kampen', function(success)
       if done then done(success and prepared) end
     end)
 
-    -- Kopieer foto naar Pubble-foto.
-    if not copy_to_inbox(photo_src, inbox .. '/' .. photo_file) then return end
+    -- Kopieer foto naar Pubble Inbox.
+    if not chosen.state and not copy_to_inbox(photo_src, inbox .. '/' .. photo_file) then return end
 
     -- Sla exportinfo op in buffervariabele; het txt-bestand wordt geschreven bij <leader>aw
     -- zodat de volledig ingevulde buffer (inclusief columntekst) wordt geëxporteerd.
@@ -1121,12 +1195,14 @@ function M.ondernemen_menu(target_buf, context, done)
     prepared = true
     notifications.workflow(
       'Ondernemen in Kampen: ' .. naam .. '\n'
-      .. '→ Pubble-foto/' .. photo_file .. '\n'
+      .. 'Gekozen foto: ' .. vim.fn.fnamemodify(photo_src, ':t') .. '\n'
       .. '→ ' .. gn_dir .. '/1.ondernemen_in_kampenFOTO.' .. photo_ext .. '\n'
       .. 'Tekst wordt na succesvolle <leader>aw definitief weggeschreven.',
       vim.log.levels.INFO,
       { annote = 'Rubriek', ttl = 12 }
     )
+    end)
+    if choosing then started = true end
   end)
   return started
 end
@@ -1136,6 +1212,13 @@ local function apply(t, vars, target_buf, done)
   target_buf = target_buf or 0
   if target_buf == 0 then target_buf = vim.api.nvim_get_current_buf() end
 
+  if t.image and not vars._rubric_photo then
+    return with_rubric_photo(M.config.stock_images .. '/' .. t.image, t.name, target_buf, function(chosen)
+      if not chosen then if done then done(false) end; return end
+      vars._rubric_photo = chosen
+      apply(t, vars, target_buf, done)
+    end)
+  end
   local buf_lines = vim.api.nvim_buf_get_lines(target_buf, 0, -1, false)
   local existing_fm = visible_frontmatter(buf_lines)
   local existing_header, content = split_visible_article(buf_lines)
@@ -1150,6 +1233,7 @@ local function apply(t, vars, target_buf, done)
 
   local resolved_working_title = with_rubriek_disambiguator(t.working_title, existing_fm)
   existing_fm = upsert_newspaper_frontmatter(existing_fm, resolved_working_title, 1)
+  if vars._rubric_photo then add_rubric_photo(existing_fm, vars._rubric_photo) end
 
   if t.name == '112 nieuws' and not vars.prefix then
     vars.prefix = detect_112_prefix(content)
@@ -1159,7 +1243,7 @@ local function apply(t, vars, target_buf, done)
   -- {{titel}} als het historische {{title}} krijgen de bestaande kop.
   local result = render_template(t.text, content, vars)
 
-  if t.image then
+  if t.image and not vars._rubric_photo.state then
     copy_to_staging(M.config.stock_images .. '/' .. t.image)
   end
 
@@ -1458,13 +1542,14 @@ function M.stock_rubriek_flow(config, target_buf, candidate, done)
   local stock_src = M.config.stock_images .. '/' .. config.stock_image
   local inbox = require('texttools_paths').photos()
 
-  -- Waarschuw als er al foto's in Pubble-foto staan.
-  if not require_empty_inbox(inbox) then return false, 'inbox_not_empty' end
   if vim.fn.filereadable(stock_src) ~= 1 then
     notifications.notify('Stockfoto niet gevonden: ' .. stock_src, vim.log.levels.ERROR)
     return false, 'stock_image_missing'
   end
 
+  local choosing = with_rubric_photo(stock_src, config.name, target_buf, function(chosen)
+  if not chosen then if done then done(false) end; return end
+  stock_src = chosen.path
   -- Minimale frontmatter stub voor working_title en priority. Lees het
   -- AI-trefwoord + de aanleverdatum uit de bestaande frontmatter, zodat de vaste
   -- rubriektitel ook hier onderscheidend wordt en bij herhaald toepassen stabiel
@@ -1484,6 +1569,8 @@ function M.stock_rubriek_flow(config, target_buf, candidate, done)
   table.insert(fm_lines, '---')
   table.insert(fm_lines, '')
 
+  add_rubric_photo(fm_lines, chosen, false)
+
   local existing_header, article_lines = split_visible_article(buf_lines)
   if candidate and candidate.normalized_body then article_lines = vim.split(candidate.normalized_body, '\n', { plain = true }) end
   if config.normalize then article_lines = config.normalize(article_lines) end
@@ -1498,10 +1585,10 @@ function M.stock_rubriek_flow(config, target_buf, candidate, done)
 
   -- Eerst de stockfoto valideren/kopiëren; bij een fout blijft het artikel
   -- volledig ongemoeid, wat bij automatische herkenning essentieel is.
-  if not copy_to_inbox(stock_src, inbox .. '/' .. config.stock_image) then
+  if not chosen.state and not copy_to_inbox(stock_src, inbox .. '/' .. config.stock_image) then
     return false, 'photo_copy_failed'
   end
-  vim.api.nvim_buf_set_lines(target_buf, 0, -1, false, new_lines)
+  require('article_notices').replace_content(target_buf, new_lines)
   local prepared = false
   mark_template_applied(target_buf, (config and config.name) or 'rubriektemplate', function(success)
     if done then done(success and prepared) end
@@ -1510,7 +1597,7 @@ function M.stock_rubriek_flow(config, target_buf, candidate, done)
   -- Bereid één lezersnieuwsexport voor; de actuele tekst volgt bij <leader>aw.
   local week_prefix = publication_week()
   local ln_dir = export_directory(week_prefix, 'lezersnieuws')
-  local img_name = config.txt_name:gsub('%.txt$', '.jpg')
+  local img_name = config.txt_name:gsub('%.txt$', '.' .. (stock_src:match('%.([^%.]+)$') or 'jpg'))
   if not prepare_layout_export(target_buf, {
     dir = ln_dir,
     txt_name = config.txt_name,
@@ -1522,12 +1609,14 @@ function M.stock_rubriek_flow(config, target_buf, candidate, done)
   prepared = true
   notifications.workflow(
     config.name .. '\n'
-    .. '→ Pubble-foto/' .. config.stock_image .. '\n'
+    .. 'Gekozen foto: ' .. vim.fn.fnamemodify(stock_src, ':t') .. '\n'
     .. '→ ' .. ln_dir .. '/' .. img_name .. '\n'
     .. 'Tekst wordt na succesvolle <leader>aw definitief weggeschreven.',
     vim.log.levels.INFO,
     { annote = 'Rubriek', ttl = 12 }
   )
+  end)
+  if not choosing then return false, 'photo_choice_cancelled' end
   return true
 end
 

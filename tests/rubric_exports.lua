@@ -51,7 +51,11 @@ vim.fn.writefile({ 'foto' }, raad_dir .. '/Ada Raadslid.jpg')
 local raad_buf = article('Eigen Raadspraatkop', 'Aangeleverde Raadspraattekst.')
 vim.ui.select = choose_first
 vim.fn.writefile({ 'oude foto' }, publication_photos .. '/oud.jpg')
+local dialog = require('user_dialog')
+local original_confirm = dialog.confirm
+dialog.confirm = function() return 3 end -- Bewust niet toepassen bij conflict.
 krant.raadspraat_menu()
+dialog.confirm = original_confirm
 assert(layout_export.pending(raad_buf) == nil, 'Raadspraat accepteerde een vervuilde Inbox')
 clear_inbox()
 krant.raadspraat_menu()

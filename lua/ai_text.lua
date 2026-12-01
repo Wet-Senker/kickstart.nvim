@@ -2767,7 +2767,7 @@ end
 
 -- Python adviseert en motiveert; de redacteur kiest vóór de AI-aanroepen.
 -- Zonder alternatief of bij de handmatige algemeen-override is er geen menu.
-M._edition_mode_choice_async = function(_, _, strategy, done, force_general)
+M._edition_mode_choice_async = function(_, names, strategy, done, force_general)
   local selected = force_general and "general"
       or (strategy and (strategy.recommended_option_id or strategy.automatic_option_id))
       or "general"
@@ -2801,7 +2801,22 @@ M._edition_mode_choice_async = function(_, _, strategy, done, force_general)
   end
   local prompt = 'Welke krantversies?'
   if strategy and type(strategy.recommendation_reason) == 'string' then
-    prompt = prompt .. '\n' .. strategy.recommendation_reason
+    local reason_lines = vim.split(strategy.recommendation_reason, '\n', { plain = true })
+    for _, line in ipairs(reason_lines) do
+      local heading, reason
+      for _, name in ipairs(names or {}) do
+        local prefix = name .. ': '
+        if line:sub(1, #prefix) == prefix then
+          heading, reason = name, line:sub(#prefix + 1)
+          break
+        end
+      end
+      if heading then
+        prompt = prompt .. '\n\n' .. heading .. '\n' .. reason
+      else
+        prompt = prompt .. '\n' .. line
+      end
+    end
   end
   require('user_dialog').select(items, {
     prompt = prompt,
@@ -3475,6 +3490,14 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
   end
   end
 
+  -- De zichtbare logregels horen niet bij de instellingen waarover het advies
+  -- is gegeven. Gebruik dezelfde presentatiefilter als andere revisiecontroles;
+  -- echte kopregels en vrije notities blijven wel onderdeel van de bewaking.
+  local function advice_controls_text(current_lines)
+    local _, controls = split_article_parts(require('article_notices').content_lines(current_lines))
+    return table.concat(controls, '\n')
+  end
+
   -- Ook na import eerst de bestemming bepalen: de moduskeuze moet vóór de
   -- AI-call vallen, zodat de algemene versie rechtstreeks het origineel krijgt.
   local function with_resolved(resolved)
@@ -3495,8 +3518,7 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
         notify_workflow("Herschrijven geannuleerd: de buffer is tijdens de keuze gewijzigd. Start opnieuw.", vim.log.levels.WARN)
         return
       end
-      local _, current_controls = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      if advice_control_text and table.concat(current_controls, '\n') ~= advice_control_text then
+      if advice_control_text and advice_controls_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) ~= advice_control_text then
         notify_workflow('Herschrijven geannuleerd: de artikelinstellingen zijn tijdens de keuze gewijzigd. Start opnieuw.',
           vim.log.levels.WARN)
         return
@@ -3546,15 +3568,13 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
       end)
     end
     if #codes >= 2 then
-      local _, advice_controls = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      advice_control_text = table.concat(advice_controls, '\n')
+      advice_control_text = advice_controls_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
       M._edition_advice_async(buf, input, codes, strategy, function(advised)
         if not vim.api.nvim_buf_is_valid(buf)
             or vim.b[buf].editorial_rewrite_generation ~= generation then return end
         local current_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-        local _, current_controls = split_article_parts(current_lines)
         if editorial_body_text(current_lines) ~= resolve_body
-            or table.concat(current_controls, '\n') ~= advice_control_text then
+            or advice_controls_text(current_lines) ~= advice_control_text then
           notify_workflow('Herschrijven geannuleerd: de tekst is tijdens het advies gewijzigd. Start opnieuw.',
             vim.log.levels.WARN)
           return

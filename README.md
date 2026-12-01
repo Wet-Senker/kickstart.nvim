@@ -1286,3 +1286,19 @@ blijven niet beschikbaar tijdens tests. Geen uploads van private broncode of log
 Texttools-CI test op zijn beurt de huidige Python-code tegen de publieke
 NeoVim-`master`, zonder extra toegangssleutel. Beide kanten installeren de
 Python-dependencies uit `uv.lock` en gebruiken NeoVim 0.12.3.
+
+
+### E-mailinvoer en documentbijlagen (18 november 2026)
+
+E-mailinvoer gebruikt de gedeelde Python-kern van Texttools. Een lokale
+Apple Mail-regel levert één MIME-bron aan; body en tekstbijlagen openen in een
+eigen iTerm/Neovim-proces. Alle bijlagen worden in Pubble Inbox bewaard.
+Configuratie en herstel: `~/workspace/texttools/docs/email-invoer.md`.
+
+Direct openen van doc/docx/rtf/odt/pdf gebruikt `lua/document_import.lua` en
+`texttools-inbox convert`: dezelfde converter als document- en e-mailimport.
+De conversie loopt asynchroon, houdt bestaande Markdownbestanden intact en
+past late tekst niet toe als de buffer is gewijzigd of gesloten. Het openen
+van Apple Mail-concepten bij rubriekherinneringen loopt ook asynchroon, met een
+timeout en bescherming tegen dubbel starten. Er wordt nooit automatisch mail
+verstuurd. Tests: `document_import.lua`, `mail_async.lua`.

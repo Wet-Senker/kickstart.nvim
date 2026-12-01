@@ -135,6 +135,27 @@ assert(menu_text:find('1. Gerichte varianten (advies)', 1, true), 'advies niet z
 key('<CR>')
 assert(selected == 2, 'Enter op aanbevolen optie koos de verkeerde strategie')
 
+-- Adviezen per krant hebben een eigen kop en witruimte tussen de blokken.
+ai._edition_mode_choice_async(
+  { 'ST', 'B', 'SW' }, { 'De Stadskoerier', 'De Brug', 'De Swollenaer' },
+  { requires_choice = true, recommended_option_id = 'targeted',
+    recommendation_reason = 'Eigen invalshoek aanbevolen.\n'
+      .. 'De Stadskoerier: Hij geeft judoles in Genemuiden.\n'
+      .. 'De Brug: Hij loopt stage in IJsselmuiden.\n'
+      .. 'De Swollenaer: Hij studeert in Zwolle.',
+    options = { { id = 'general' }, { id = 'targeted' } } },
+  function(index) selected = index end
+)
+shown()
+local advice_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+local advice_text = table.concat(advice_lines, '\n')
+assert(advice_text:find('Eigen invalshoek aanbevolen.\n\nDe Stadskoerier\nHij geeft judoles in Genemuiden.\n\n'
+  .. 'De Brug\nHij loopt stage in IJsselmuiden.\n\nDe Swollenaer\nHij studeert in Zwolle.', 1, true),
+  'krantnaam en advies zijn niet leesbaar gescheiden')
+assert(vim.fn.line('.') > 1, 'keuze bleef niet bereikbaar onder het advies')
+key('<CR>')
+assert(selected == 2, 'opmaak wijzigde de aanbevolen keuze')
+
 -- In de echte configuratie injecteert telescope-ui-select zijn fuzzy provider.
 -- Alleen handmatige selecties gebruiken die; verplichte vragen blijven native.
 local fuzzy_calls, fuzzy_choice = 0, nil

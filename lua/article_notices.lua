@@ -154,9 +154,24 @@ function M.replace_content(buf, lines)
     old_end, new_end = old_end - 1, new_end - 1
   end
   if first == old_end and first == new_end then return end
-  local replacement = {}
-  for index = first + 1, new_end do replacement[#replacement + 1] = lines[index] end
-  vim.api.nvim_buf_set_lines(buf, first, old_end, false, replacement)
+  -- Voorblok én staart kunnen tegelijk veranderen, terwijl het artikel
+  -- ertussen gelijk blijft. Alleen de echte verschillen schrijven houdt
+  -- cursors, vouwen en extmarks bij hun ongewijzigde tekst.
+  local changes = vim.diff(table.concat(before, '\n') .. '\n', table.concat(lines, '\n') .. '\n',
+    { result_type = 'indices' })
+  vim.api.nvim_buf_call(buf, function()
+    for index = #changes, 1, -1 do
+      local change = changes[index]
+      local at = change[2] == 0 and change[1] or change[1] - 1
+      local replacement = {}
+      for row = change[3], change[3] + change[4] - 1 do
+        replacement[#replacement + 1] = lines[row]
+      end
+      -- Eén documentupdate blijft één undoactie, ook bij meerdere bereiken.
+      if index < #changes then vim.cmd('undojoin') end
+      vim.api.nvim_buf_set_lines(buf, at, at + change[2], false, replacement)
+    end
+  end)
   for entry, at in pairs(tracked) do
     entry.mark = vim.api.nvim_buf_set_extmark(buf, M.line_namespace, at, 0, {
       id = entry.mark, end_row = at + 1, end_col = 0, invalidate = true, undo_restore = false,

@@ -112,6 +112,58 @@ assert(layout_export.pending(jan_buf), 'Ondernemen-exportplan ontbreekt')
 assert(vim.fn.filereadable(publication_photos .. '/Jan Groen.jpg') == 1, 'gevonden persoonsfoto is niet voorbereid')
 assert(text(sentinel) == 'niet wijzigen', 'persoonsherkenning wijzigde de actieve verkeerde buffer')
 
+-- Een bevestigde rubriek wacht op herstel van een verkeerde Inboxfoto.
+local dialog = require('user_dialog')
+local original_dialog_confirm = dialog.confirm
+for _, selected in ipairs({ jan, candidate('raadspraat', 'Niek Teune', 'Niek Teune.png', 'CDA') }) do
+  for _, response in ipairs({ 'retry', 'skip', 'changed' }) do
+    clear_inbox()
+    vim.fn.writefile({ 'verkeerde foto' }, publication_photos .. '/image1.png')
+    local target = article(selected == jan and 'Jan Groen' or 'Niek Teune')
+    vim.api.nvim_set_current_buf(target)
+    local before = text(target)
+    local confirmations, retries, inspections = 0, 0, 0
+    ai._rubric_confirm = function(decision)
+      confirmations = confirmations + 1
+      return decision.candidates[1]
+    end
+    ai._column_recognition_runner = function(_, _, callback)
+      inspections = inspections + 1
+      callback({ selected })
+    end
+    dialog.confirm = function(prompt, _, _, required)
+      retries = retries + 1
+      assert(required and prompt:find('image1.png', 1, true) and prompt:find('welke foto', 1, true))
+      assert(text(target) == before and not layout_export.pending(target), 'conflict wijzigde alvast het artikel')
+      if response == 'skip' then return 3 end
+      vim.fn.delete(publication_photos .. '/image1.png')
+      if response == 'changed' then
+        vim.api.nvim_buf_set_lines(target, -1, -1, false, { 'Nieuwere informatie.' })
+      end
+      return 1
+    end
+    ai._article_autodetect(target)
+    wait_for(function() return retries > 0 end, 'verkeerde Inboxfoto maakte de gekozen rubriek onherstelbaar')
+    if response == 'retry' then
+      wait_for(function() return vim.b[target].recognized_rubric == selected.id end, 'rubriek hervatte niet na opruimen')
+      local plan = assert(layout_export.pending(target))
+      assert(vim.fn.filereadable(plan.dir .. '/' .. plan.img_name) == 1)
+      assert(layout_export.pending(target), 'exportplan ontbreekt na hervatten')
+      assert(text(target):find(selected.id == 'raadspraat' and 'Raadspraat CDA:' or 'Column Ondernemen in Kampen:', 1, true))
+    else
+      assert(not vim.b[target].recognized_rubric and not layout_export.pending(target))
+      assert(vim.fn.filereadable(inbox .. '/' .. vim.fn.fnamemodify(selected.photo, ':t')) == 0)
+      if response == 'skip' then
+        assert(vim.fn.filereadable(publication_photos .. '/image1.png') == 1 and text(target) == before)
+      else assert(text(target):find('Nieuwere informatie.', 1, true)) end
+    end
+    assert(confirmations == 1 and retries == 1 and inspections == 1, 'onverwachte extra keuze of inspectie')
+    vim.api.nvim_buf_delete(target, { force = true })
+  end
+end
+dialog.confirm = original_dialog_confirm
+ai._column_recognition_runner = function(_, _, callback) callback({ jan }) end
+
 -- Nee wordt voor deze buffersessie onthouden en laat tekst, foto en exportplan
 -- volledig ongemoeid.
 clear_inbox()

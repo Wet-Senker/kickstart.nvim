@@ -98,20 +98,27 @@ local function open_in_mail(item, buf)
     return
   end
 
-  local output = vim.fn.system({
-    'osascript', mail_script, message.recipient, message.subject, message.body,
-  })
-  if vim.v.shell_error ~= 0 then
-    notifications.notify('Apple Mail kon niet worden geopend: ' .. vim.trim(output), vim.log.levels.ERROR, { buf = buf })
-    return
+  if M._mail_pending then return end
+  M._mail_pending = true
+  local function finished(result)
+    notifications.schedule(function()
+      M._mail_pending = false
+      if result.code ~= 0 then
+        notifications.notify('Apple Mail kon niet worden geopend; de mailtekst is behouden.', vim.log.levels.ERROR, { buf = buf })
+        return
+      end
+      if markable(item) then confirm_sent_on_return(item) end
+      notifications.workflow(
+        'Concept voor ' .. item.label .. ' geopend in Apple Mail.',
+        nil,
+        { annote = 'Planning' }
+      )
+    end)
   end
-
-  if markable(item) then confirm_sent_on_return(item) end
-  notifications.workflow(
-    'Concept voor ' .. item.label .. ' geopend in Apple Mail.',
-    nil,
-    { annote = 'Planning' }
-  )
+  local ok = pcall(notifications.system, {
+    'osascript', mail_script, message.recipient, message.subject, message.body,
+  }, { text = true, timeout = 30000 }, finished)
+  if not ok then finished({ code = 1 }) end
 end
 
 local function copy_mail(item, buf)
