@@ -646,10 +646,10 @@ function M.setup()
   vim.api.nvim_create_autocmd('VimLeavePre', { group = group, callback = function()
     for _, s in pairs(sessions) do stop_browser(s) end
   end })
-  vim.api.nvim_create_user_command('PubbleFoto', function() M.open() end, { desc = 'Bestaande Pubble-foto zoeken en kiezen' })
-  vim.api.nvim_create_user_command('PubbleFotoTekst', function() M.open(nil, { text = true }) end,
+  require('workflow_log').command('PubbleFoto', function() M.open() end, { desc = 'Bestaande Pubble-foto zoeken en kiezen' })
+  require('workflow_log').command('PubbleFotoTekst', function() M.open(nil, { text = true }) end,
     { desc = 'Fotozoeker als tekstalternatief zonder automatische browser' })
-  vim.keymap.set('n', '<leader>pf', function() M.open() end, { desc = '[P]ubble: [F]oto zoeken en kiezen' })
+  require('workflow_log').keymap('n', '<leader>pf', function() M.open() end, { desc = '[P]ubble: [F]oto zoeken en kiezen' })
 end
 
 M._current = current

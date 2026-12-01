@@ -47,6 +47,8 @@ local function append(entry)
 end
 M._append = append
 
+local function pack(...) return { n = select('#', ...), ... } end
+
 local function valid_buffer(buf)
   return type(buf) == 'number' and vim.api.nvim_buf_is_valid(buf)
 end
@@ -67,7 +69,7 @@ local function source_for(buf)
   return vim.fn.resolve(vim.fn.fnamemodify(name, ':p'))
 end
 
-function M.start(buf, action, detail)
+function M.start(buf, action, detail, quiet)
   local workflow_id = M.workflow_id(buf)
   local token = {
     action = tostring(action or 'Handeling'),
@@ -76,6 +78,7 @@ function M.start(buf, action, detail)
     source = source_for(buf),
     started_ns = vim.uv.hrtime(),
     buf = buf,
+    quiet = quiet,
   }
   append {
     ts = timestamp(),
@@ -89,7 +92,7 @@ function M.start(buf, action, detail)
     action_id = token.action_id,
     detail = detail,
   }
-  activity.start(buf, token.action_id, token.action)
+  if not quiet then activity.start(buf, token.action_id, token.action) end
   return token
 end
 
@@ -99,9 +102,11 @@ function M.finish(token, outcome, detail)
   -- De procescallback plant vaak eerst de daadwerkelijke bufferbewerking.
   -- Laat die uitkomst vóór de visuele voltooiing registreren. Exitcode 0 is
   -- op zichzelf geen bewijs dat het resultaat is toegepast.
-  vim.schedule(function()
-    activity.finish(token.buf, token.action_id, outcome == 'cancelled' and 'cancelled' or nil)
-  end)
+  if not token.quiet then
+    vim.schedule(function()
+      activity.finish(token.buf, token.action_id, outcome == 'cancelled' and 'cancelled' or nil)
+    end)
+  end
   append {
     ts = timestamp(),
     kind = 'workflow',
@@ -116,6 +121,28 @@ function M.finish(token, outcome, detail)
     duration_ms = math.max(0, math.floor((vim.uv.hrtime() - token.started_ns) / 1e6 + 0.5)),
     detail = detail,
   }
+end
+
+local function instrument(action, callback)
+  return function(...)
+    local buf = require('texttools_notify').source_buffer()
+    if not activity.is_article(buf) then return callback(...) end
+    local trace = M.start(buf, action, nil, true)
+    local result = pack(pcall(callback, ...))
+    M.finish(trace, result[1] and 'dispatched' or 'failed',
+      not result[1] and { error = 'LuaCallbackError' } or nil)
+    if not result[1] then error(result[2], 0) end
+    return unpack(result, 2, result.n)
+  end
+end
+
+-- Bestaande onafhankelijke acties houden hun eigen venster-/dialooggedrag.
+function M.keymap(mode, lhs, callback, options)
+  vim.keymap.set(mode, lhs, instrument('Texttools · ' .. lhs, callback), options)
+end
+
+function M.command(name, callback, options)
+  vim.api.nvim_create_user_command(name, instrument('Texttools · :' .. name, callback), options)
 end
 
 -- Log uitsluitend de keuze en editiecodes: geen artikeltekst of vrije reden.
@@ -222,29 +249,30 @@ function M.show(options)
   local workflow_id = valid_buffer(source_buf)
       and vim.b[source_buf].texttools_workflow_id
       or nil
-  if not options.latest and type(workflow_id) == 'string' and workflow_id ~= '' then
-    vim.list_extend(command, { '--id', workflow_id })
+  local article_path = not options.latest and source_for(source_buf)
+  if not options.latest and not article_path and not workflow_id and activity.is_article(source_buf) then
+    workflow_id = M.workflow_id(source_buf)
   end
+  local fallback
+  if not options.latest and type(workflow_id) == 'string' and workflow_id ~= '' then
+    fallback = vim.list_extend(vim.deepcopy(command), { '--id', workflow_id })
+  end
+  if article_path then vim.list_extend(command, { '--article', article_path })
+  elseif fallback then command, fallback = fallback, nil end
 
-  local function run(current, allow_fallback)
+  local function run(current, alternative)
     vim.system(current, { text = true }, function(result)
-      if result.code ~= 0 and allow_fallback then
-        run({
-          require('texttools_commands').bin('python'),
-          '-m',
-          'texttools.execution_log_cli',
-          '--limit',
-          tostring(options.limit or 80),
-        }, false)
+      if result.code ~= 0 and alternative then
+        run(alternative)
         return
       end
       vim.schedule(function()
-        local output = result.code == 0 and result.stdout or result.stderr
+        local output = result.stderr ~= '' and result.code ~= 0 and result.stderr or result.stdout
         open_summary(output ~= '' and output or 'Het Texttools-logboek kon niet worden gelezen.')
       end)
     end)
   end
-  run(command, workflow_id ~= nil and not options.latest)
+  run(command, fallback)
 end
 
 function M.setup()
@@ -254,6 +282,14 @@ function M.setup()
     bang = true,
     desc = 'Toon de veilige Texttools-tijdlijn (! = laatste workflow)',
     force = true,
+  })
+  vim.api.nvim_create_autocmd('BufWritePost', {
+    group = vim.api.nvim_create_augroup('texttools_workflow_log', { clear = true }),
+    callback = function(event)
+      if activity.is_article(event.buf) then
+        M.diagnostic(event.buf, 'Artikel · Opslaan', { status = 'saved' })
+      end
+    end,
   })
 end
 

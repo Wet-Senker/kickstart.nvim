@@ -240,6 +240,7 @@ function M.show(result, callback, options)
   local height = math.min(math.max(16, #report), math.max(16, vim.o.lines - 8))
   local buf = vim.api.nvim_create_buf(false, true)
   options = options or {}
+  vim.b[buf].texttools_activity_source = options.buf
   local state = { done = false, mode = 'report', back_line = nil }
   local win
 

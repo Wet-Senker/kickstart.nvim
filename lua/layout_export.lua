@@ -200,7 +200,9 @@ function M.finalize_with_media(buf, article_path, done)
     table.insert(command, '--image-name')
     table.insert(command, plan.img_name)
   end
-  local started = pcall(notifications.system, command, { text = true, timeout = 60000 }, function(result)
+  local started = pcall(notifications.system, command, {
+    text = true, timeout = 60000, texttools_activity = { action = 'Artikel · Vormgevingsexport', buf = buf },
+  }, function(result)
     notifications.schedule(function()
       if not vim.api.nvim_buf_is_valid(buf) then done(nil, 'Artikelbuffer gesloten; publicatiestatus is behouden.'); return end
       if result.code ~= 0 then

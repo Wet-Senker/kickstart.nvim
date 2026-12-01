@@ -511,31 +511,31 @@ end
 function M.setup()
   if M._setup_done then return end
   M._setup_done = true
-  vim.api.nvim_create_user_command('AgendaPagina', function() M.prepare() end, {
+  require('workflow_log').command('AgendaPagina', function() M.prepare() end, {
     desc = 'Ruwe agendatekst voorbereiden in de huidige buffer',
   })
-  vim.api.nvim_create_user_command('AgendaPaginaVoorbereiden', function() M.prepare() end, {
+  require('workflow_log').command('AgendaPaginaVoorbereiden', function() M.prepare() end, {
     desc = 'Ruwe agendatekst voorbereiden in de huidige buffer',
   })
-  vim.api.nvim_create_user_command('AgendaPaginaAnnuleren', function() M.cancel() end, {
+  require('workflow_log').command('AgendaPaginaAnnuleren', function() M.cancel() end, {
     desc = 'Lopende voorbereiding van een agendapagina annuleren',
   })
-  vim.api.nvim_create_user_command('AgendaPaginaControleren', function() M.validate() end, {
+  require('workflow_log').command('AgendaPaginaControleren', function() M.validate() end, {
     desc = 'Voorbereide agendapagina controleren',
   })
-  vim.api.nvim_create_user_command('AgendaPaginaOmvang', function() M.measure() end, {
+  require('workflow_log').command('AgendaPaginaOmvang', function() M.measure() end, {
     desc = 'Agendablokken tellen en globale verwijderinschatting tonen (zonder AI)',
   })
-  vim.api.nvim_create_user_command('AgendaPaginaPreview', function() M.preview() end, {
+  require('workflow_log').command('AgendaPaginaPreview', function() M.preview() end, {
     desc = 'Pubble-blokken van de agendapagina bekijken',
   })
-  vim.api.nvim_create_user_command('AgendaPaginaVersturen', function() M.send() end, {
+  require('workflow_log').command('AgendaPaginaVersturen', function() M.send() end, {
     desc = 'Agendapagina print-only naar Pubble versturen',
   })
-  vim.keymap.set('n', '<leader>ka', M.prepare, {
+  require('workflow_log').keymap('n', '<leader>ka', M.prepare, {
     desc = '[K]rant [a]gendapagina (print) voorbereiden',
   })
-  vim.keymap.set('n', '<leader>km', M.measure, {
+  require('workflow_log').keymap('n', '<leader>km', M.measure, {
     desc = '[K]rant agendapagina [m]eten (zonder AI)',
   })
 end

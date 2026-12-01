@@ -1206,17 +1206,17 @@ vim.keymap.set('n', '<leader>z', '<cmd>ZenMode<cr>', { desc = 'Toggle Zen (rusti
 
 -- Artikeluitvoer gebruikt één gedeelde Python-opschoning. De visuele mapping
 -- blijft een letterlijke, bewust gekozen selectie kopiëren.
-vim.keymap.set('n', '<leader>c', function() require('article_export').copy_markdown() end,
+require('workflow_log').keymap('n', '<leader>c', function() require('article_export').copy_markdown() end,
   { desc = 'Schone artikel-Markdown naar klembord' })
 vim.keymap.set('x', '<leader>c', '"+y', { desc = 'Copy selection to clipboard' })
 
-vim.keymap.set('n', '<leader>m', function() require('article_export').copy_rich_text() end,
+require('workflow_log').keymap('n', '<leader>m', function() require('article_export').copy_rich_text() end,
   { desc = 'Schone artikeltekst als rich text naar klembord' })
 
-vim.keymap.set('n', '<leader>kt', function() require('krant').menu() end, { desc = '[K]rant [T]emplate kiezen' })
-vim.keymap.set('n', '<leader>kq', function() require('quicktemplate').open() end,
+require('workflow_log').keymap('n', '<leader>kt', function() require('krant').menu() end, { desc = '[K]rant [T]emplate kiezen' })
+require('workflow_log').keymap('n', '<leader>kq', function() require('quicktemplate').open() end,
   { desc = '[K]rant [Q]uicktemplate Advanced' })
-vim.api.nvim_create_user_command('QuicktemplateAdvanced', function() require('quicktemplate').open() end,
+require('workflow_log').command('QuicktemplateAdvanced', function() require('quicktemplate').open() end,
   { desc = 'Open Quicktemplate Advanced in de browser' })
 
 -- Rubriek '5 vragen aan': vragen → kop/intro → voorgevulde mail (losse stappen).

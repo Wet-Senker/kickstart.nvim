@@ -199,14 +199,14 @@ end
 function M.setup()
   if M._setup_done then return end
   M._setup_done = true
-  vim.api.nvim_create_user_command('KrantPaginaZoek', function(opts)
+  require('workflow_log').command('KrantPaginaZoek', function(opts)
     M.run(opts.args ~= '' and opts.args or 'all')
   end, {
     nargs = '?',
     complete = function() return { 'all', 'ondernemen', 'gemeentenieuws' } end,
     desc = 'Zoek kandidaten voor vaste pagina’s in de aanstaande De Brug-editie',
   })
-  vim.keymap.set('n', '<leader>ks', M.menu, {
+  require('workflow_log').keymap('n', '<leader>ks', M.menu, {
     desc = '[K]rant vaste pagina’s [s]cannen',
   })
 end

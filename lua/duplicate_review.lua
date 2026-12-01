@@ -42,12 +42,12 @@ function M.apply(buf, report, selections, done, reviewed_markdown, allow_source_
       reviewed_markdown = reviewed_markdown,
       allow_source_changes = allow_source_changes == true,
       selections = next(selections) and selections or vim.empty_dict() },
-    texttools_activity = { action = 'Doublurekeuzes bewaren' },
+    texttools_activity = { action = 'Doublurekeuzes bewaren', buf = buf },
   }, handle)
   if not started then handle { code = 1, stderr = tostring(err) } end
 end
 
-function M.mark_agenda(key, done)
+function M.mark_agenda(key, done, buf)
   if type(key) ~= 'string' or key == '' then
     notifications.notify('Python-kern mist paarsleutels. Werk Texttools bij en controleer opnieuw.', vim.log.levels.ERROR)
     done(false)
@@ -68,7 +68,7 @@ function M.mark_agenda(key, done)
   end
   local started, err = pcall(notifications.system, { commands.bin('python'), '-m', 'texttools.agenda_cli', '--json', 'doublure-geen' }, {
     text = true, stdin = vim.json.encode { review_keys = { key } },
-    texttools_activity = { action = 'Agenda · Geen doublure opslaan' },
+    texttools_activity = { action = 'Agenda · Geen doublure opslaan', buf = buf },
   }, handle)
   if not started then handle { code = 1, stderr = tostring(err) } end
 end

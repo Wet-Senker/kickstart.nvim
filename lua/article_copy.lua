@@ -62,10 +62,10 @@ function M.copy(buf)
 end
 
 function M.setup()
-  vim.api.nvim_create_user_command('ArtikelKopie', function() M.copy() end, {
+  require('workflow_log').command('ArtikelKopie', function() M.copy() end, {
     desc = 'Schone artikelkopie voor een andere krant', force = true,
   })
-  vim.keymap.set('n', '<leader>aK', function() M.copy() end, {
+  require('workflow_log').keymap('n', '<leader>aK', function() M.copy() end, {
     desc = 'Schone artikelkopie voor een andere krant',
   })
   return M

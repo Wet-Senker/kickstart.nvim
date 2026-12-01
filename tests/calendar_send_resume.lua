@@ -169,7 +169,8 @@ assert(resumed == before_resume and jobs.count(buf) == 0)
 assert(not vim.b[buf].calendar_send_review_pending and not vim.b[buf].send_requested)
 local failure_activity = require('article_activity').snapshot(buf)
 assert(failure_activity and vim.iter(failure_activity.entries):any(function(entry)
-  return entry.message == resolver_error
+  return entry.message:find(resolver_error, 1, true)
+    and entry.message:find('<leader>aw', 1, true)
 end), 'de concrete resolverfout werd niet aan de redacteur getoond')
 assert(not vim.iter(failure_activity.entries):any(function(entry)
   return entry.message:find('Agenda-bestemming kon niet worden bepaald', 1, true) ~= nil

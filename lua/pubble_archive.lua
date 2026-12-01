@@ -74,14 +74,14 @@ function M.search_contents()
 end
 
 function M.setup()
-  vim.api.nvim_create_user_command("PubbleArchief", M.find_articles, {
+  require('workflow_log').command("PubbleArchief", M.find_articles, {
     desc = "Zoek artikelen in het operationele Pubble-archief",
   })
-  vim.api.nvim_create_user_command("PubbleArchiefZoek", M.search_contents, {
+  require('workflow_log').command("PubbleArchiefZoek", M.search_contents, {
     desc = "Zoek in de inhoud van het operationele Pubble-archief",
   })
-  vim.keymap.set("n", "<leader>pa", M.find_articles, { desc = "[P]ubble-archief: [A]rtikelen" })
-  vim.keymap.set("n", "<leader>ps", M.search_contents, { desc = "[P]ubble-archief: inhoud doorzoeken" })
+  require('workflow_log').keymap("n", "<leader>pa", M.find_articles, { desc = "[P]ubble-archief: [A]rtikelen" })
+  require('workflow_log').keymap("n", "<leader>ps", M.search_contents, { desc = "[P]ubble-archief: inhoud doorzoeken" })
 end
 
 return M

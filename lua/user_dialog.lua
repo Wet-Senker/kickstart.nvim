@@ -2,6 +2,7 @@
 -- Manually opened choice lists may use an injected fuzzy-picker provider.
 local M = {}
 local notifications = require('texttools_notify')
+local article_activity = require('article_activity')
 local queue, active = {}, false
 local active_request, active_win
 local postponed, question_serial = {}, 0
@@ -76,21 +77,28 @@ function M.run(callback, ...)
   return resume_workflow(thread, ...)
 end
 
-function M.action(callback)
+function M.action(callback, name)
   local active_actions = {}
   return function(...)
     local buf = notifications.source_buffer()
+    local log = name and article_activity.is_article(buf) and require('workflow_log')
+    local trace = log and log.start(buf, name, nil, true)
     if active_actions[buf] or has_question(buf) then
       if not show_question(buf) then
         notifications.workflow('Deze handeling wacht al op een keuze. Beantwoord die vraag of hervat met :TexttoolsVraag.',
           vim.log.levels.INFO, { buf = buf })
       end
+      if trace then log.finish(trace, 'waiting_for_answer') end
       return
     end
     active_actions[buf] = true
     return M.run(function(...)
       local result = pack(pcall(callback, ...))
       active_actions[buf] = nil
+      if trace then
+        log.finish(trace, result[1] and 'dispatched' or 'failed',
+          not result[1] and { error = 'LuaCallbackError' } or nil)
+      end
       if not result[1] then error(result[2], 0) end
       return unpack(result, 2, result.n)
     end, ...)
@@ -99,17 +107,14 @@ end
 
 -- Expliciete registratie-adapters, geen globale wijziging van Neovim-API's.
 function M.keymap(mode, lhs, rhs, opts)
-  vim.keymap.set(mode, lhs, type(rhs) == 'function' and M.action(rhs) or rhs, opts)
+  vim.keymap.set(mode, lhs, type(rhs) == 'function' and M.action(rhs, 'Texttools · ' .. lhs) or rhs, opts)
 end
 function M.command(name, callback, opts)
-  vim.api.nvim_create_user_command(name, M.action(callback), opts)
+  vim.api.nvim_create_user_command(name, M.action(callback, 'Texttools · :' .. name), opts)
 end
 
 local function source_buffer(opts)
-  local buf = opts.source_buf or vim.api.nvim_get_current_buf()
-  if not vim.api.nvim_buf_is_valid(buf) then return nil end
-  return vim.b[buf].user_dialog_source or vim.b[buf].pubble_photo_source
-    or vim.b[buf].edition_source_buf or buf
+  return article_activity.source(opts.source_buf or notifications.source_buffer())
 end
 
 next_dialog = function()
@@ -118,6 +123,26 @@ next_dialog = function()
   local request = table.remove(queue, 1)
   active_request = request
   local opts, items = request.opts, request.items
+  local log = (request.trace or article_activity.is_article(request.source_buf)) and require('workflow_log')
+  local action = opts.log_action or (opts.input and 'Texttools · Invoer' or 'Texttools · Keuzemenu')
+  if log and not request.trace then request.trace = log.start(request.source_buf, action, nil, true) end
+  local function answer(item, index)
+    if request.trace then
+      if not opts.input and item ~= nil then
+        local choice_index = index
+        if not choice_index then
+          for position, candidate in ipairs(items) do
+            if candidate == item then choice_index = position; break end
+          end
+        end
+        if choice_index and article_activity.is_article(request.source_buf) then
+          log.decision(request.source_buf, action, 'optie_' .. choice_index)
+        end
+      end
+      log.finish(request.trace, item ~= nil and 'answered' or 'cancelled')
+    end
+    request.done(item, index)
+  end
   if request.provider then
     local finished = false
     local ok = pcall(request.provider, items, opts, function(item, index)
@@ -125,7 +150,7 @@ next_dialog = function()
       finished = true
       active, active_request, active_win = false, nil, nil
       vim.schedule(next_dialog)
-      request.done(item, index)
+      answer(item, index)
     end)
     if ok then return end
     -- A missing/broken optional picker must never make a menu unusable.
@@ -234,7 +259,7 @@ next_dialog = function()
         resolved = true, detail = true,
       })
     end
-    request.done(opts.input and index or (index and items[index] or nil), opts.input and nil or index)
+    answer(opts.input and index or (index and items[index] or nil), opts.input and nil or index)
   end
   suspend_active = function(postpone)
     local restore_focus = vim.api.nvim_get_current_win() == win
@@ -248,6 +273,7 @@ next_dialog = function()
     active, active_request, active_win = false, nil, nil
     suspend_active = nil
     if postpone then
+      if request.trace then log.diagnostic(request.source_buf, action, { status = 'postponed' }) end
       if not request.question_id then
         question_serial = question_serial + 1
         request.question_id = question_serial
@@ -320,11 +346,12 @@ M.focus = show_question
 function M.select(items, opts, done)
   if #items == 0 then done(nil); return end
   opts = opts or {}
+  local owner = source_buffer(opts)
   table.insert(queue, {
     items = items,
     opts = opts,
-    done = notifications.bind(opts.source_buf, done),
-    source_buf = source_buffer(opts),
+    done = notifications.bind(owner, done),
+    source_buf = owner,
     provider = not opts.required and not opts.native
       and (opts.searchable and search_select_provider or manual_select_provider) or nil,
   })
@@ -404,7 +431,8 @@ end
 
 function M.input(opts, done)
   opts = vim.tbl_extend('force', opts or {}, { input = true })
-  local request = { items = {}, opts = opts, done = notifications.bind(opts.source_buf, done), source_buf = source_buffer(opts) }
+  local owner = source_buffer(opts)
+  local request = { items = {}, opts = opts, done = notifications.bind(owner, done), source_buf = owner }
   if opts.priority then
     -- Explicit manual work may pause an overlay, never answer or discard it.
     -- An optional external picker without a suspension hook finishes normally.

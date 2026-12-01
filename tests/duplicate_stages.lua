@@ -244,6 +244,24 @@ vim.api.nvim_buf_set_lines(transformed, 0, 1, false, { 'e: B' })
 assert(not ai._inherit_duplicate_review(transformed, review, { 'B' }),
   'gewijzigde editieomvang erfde ten onrechte de eerdere controle')
 
+-- Ook een vroeg 'wel doublure' heeft een blijvende uitleg wanneer een nieuwe
+-- verzendpoging later zelf een controle start.
+local rejected = buffer()
+ai._check_duplicate_stage(rejected, { 'B', 'D' }, 'na_herschrijven', function(ok) approved = ok end)
+pending(false, { version = 1, article_duplicate = true })
+settled(rejected)
+assert(not approved)
+local log = require('workflow_log')
+local recorded = vim.tbl_map(vim.json.decode, vim.fn.readfile(log.log_path()))
+assert(vim.iter(recorded):any(function(event)
+  return event.workflow_id == log.workflow_id(rejected)
+    and event.choice == 'wel_doublure' and vim.deep_equal(event.editions, { 'B', 'D' })
+end), 'de expliciete doublurekeuze is niet duurzaam gelogd')
+assert(vim.iter(recorded):any(function(event)
+  return event.workflow_id == log.workflow_id(rejected) and event.reason == 'article_marked_duplicate'
+    and event.request_mode == 'na_herschrijven' and event.status == 'stopped'
+end), 'de gestopte herschrijfroute ontbreekt in de tijdlijn')
+
 ai.cancel_ai = original_cancel
 ai._duplicate_stage_runner = original_runner
 ai._calendar_edition_resolver = original_calendar_resolver

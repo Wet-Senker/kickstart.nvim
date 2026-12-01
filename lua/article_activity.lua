@@ -39,6 +39,7 @@ local function is_article(buf)
   end
   return false
 end
+M.is_article = is_article
 
 function M.current_source()
   local buf = M.source(vim.api.nvim_get_current_buf())

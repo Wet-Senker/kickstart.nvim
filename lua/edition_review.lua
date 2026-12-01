@@ -353,7 +353,7 @@ local function default_runner(source_buf, action, payload, done)
   end
   local started, start_error = pcall(notifications.system,
     { config.python, "-m", "texttools.edition_versions_cli", action },
-    { text = true, stdin = encoded },
+    { text = true, stdin = encoded, texttools_activity = { action = 'Editieversies · ' .. action, buf = source_buf } },
     function(result)
       if settled then return end
       settled = true

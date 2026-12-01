@@ -726,8 +726,12 @@ function M.ensure_category_export(buf, spec)
   end
   local ok, directory = pcall(export_directory, publication_week(), spec.section)
   if not ok then return false, tostring(directory) end
+  local txt_name = spec.txt_name
+  if spec.has_photo and txt_name:sub(-4):lower() == '.txt' and not txt_name:match('FOTO%.txt$') then
+    txt_name = txt_name:sub(1, -5) .. 'FOTO.txt'
+  end
   local plan, err = layout_export.prepare(buf, {
-    dir = directory, txt_name = spec.txt_name, label = spec.label,
+    dir = directory, txt_name = txt_name, label = spec.label,
   })
   return plan ~= nil, err
 end

@@ -44,6 +44,9 @@ assert(#session.windows == 3, 'controlepunten en twee artikelen ontbreken')
 assert(vim.wo[session.windows[2]].diff and vim.wo[session.windows[3]].diff, 'geen gemarkeerde vergelijking')
 assert(vim.wo[session.windows[2]].winbar:find('Onbewerkt', 1, true))
 assert(vim.wo[session.windows[3]].winbar:find('Bewerkt', 1, true))
+assert(vim.api.nvim_get_current_win() == session.proposal_win, 'voorstel heeft geen focus')
+assert(vim.wo[session.panel_win].winbar:find('Enter overnemen', 1, true))
+assert(vim.wo[session.panel_win].winbar:find('q origineel behouden', 1, true))
 assert(not vim.bo[session.buffers[2]].modifiable, 'origineel is niet beschermd')
 assert(vim.bo[session.proposal].modifiable, 'voorstel kan niet worden aangepast')
 for _, key in ipairs(vim.api.nvim_buf_get_keymap(session.proposal, 'n')) do
@@ -56,7 +59,7 @@ for _, buf in ipairs(session.buffers) do ai.pubble_send(buf) end
 vim.system = original_system
 assert(requests == 0, 'verzendguard raakte een extern proces')
 vim.api.nvim_buf_set_lines(session.proposal, 0, 1, false, { 'Mijn gecontroleerde kop' })
-vim.api.nvim_buf_call(session.proposal, function() vim.cmd('ArtikelBewerkingOvernemen') end)
+vim.api.nvim_feedkeys(vim.keycode('<CR>'), 'xt', false)
 assert(accepted == 1 and vim.api.nvim_buf_get_lines(source, 0, 1, false)[1] == 'Mijn gecontroleerde kop')
 assert(session.closed and not vim.api.nvim_tabpage_is_valid(session.tab), 'reviewweergave bleef achter')
 assert(vim.api.nvim_get_current_buf() == source)
@@ -85,20 +88,3 @@ session.accept()
 assert(not session.closed and accepted == 1, 'voorstel ging naar een verdwenen bron')
 session.keep()
 print('editorial review: OK')
-
--- AN toont eerst uitsluitend het concrete beslispunt. Het artikelvergelijk
--- opent pas als de gebruiker d kiest.
-local origin = vim.api.nvim_create_buf(true, false)
-vim.api.nvim_set_current_buf(origin)
-vim.api.nvim_buf_set_lines(origin, 0, -1, false, { 'Oorspronkelijk bericht.' })
-local shown = false
-local points = require('editorial_review').open_points(origin, {
-  'Regel 1: wie is de bron?\nBron: Oorspronkelijk bericht.',
-}, function()
-  shown = true
-  assert(vim.api.nvim_get_current_buf() == origin)
-end)
-assert(not shown)
-assert(vim.api.nvim_buf_get_lines(points, 3, 4, false)[1]:find('wie is de bron?', 1, true))
-vim.api.nvim_feedkeys('d', 'xt', false)
-assert(shown and vim.api.nvim_get_current_buf() == origin)

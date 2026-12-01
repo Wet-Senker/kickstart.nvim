@@ -5,6 +5,8 @@ local function read(relative_path)
   return table.concat(vim.fn.readfile(repo_root .. "/" .. relative_path), "\n")
     :gsub('require%("user_dialog"%).keymap%(', 'vim.keymap.set(')
     :gsub('require%("user_dialog"%).command%(', 'vim.api.nvim_create_user_command(')
+    :gsub("require%('workflow_log'%).keymap%(", 'vim.keymap.set(')
+    :gsub("require%('workflow_log'%).command%(", 'vim.api.nvim_create_user_command(')
 end
 
 local documentation = read("README.md") .. "\n" .. read("texttools-cheatsheet.md")

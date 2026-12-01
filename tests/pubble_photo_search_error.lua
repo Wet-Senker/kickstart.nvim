@@ -11,15 +11,18 @@ end
 dialog.input = function(opts, done) done(opts.default) end
 log.start = function(_, action, detail)
   local trace = { action = action, detail = detail }
-  started[#started + 1] = trace
+  if action == 'Foto · Zoeken' then started[#started + 1] = trace end
   return trace
 end
 log.with_environment = function(opts, trace)
   assert(trace.action == 'Foto · Zoeken')
+  opts.texttools_activity = { tracked = true }
   return opts
 end
 log.finish = function(trace, outcome, detail)
-  finished[#finished + 1] = { trace = trace, outcome = outcome, detail = detail }
+  if trace.action == 'Foto · Zoeken' then
+    finished[#finished + 1] = { trace = trace, outcome = outcome, detail = detail }
+  end
 end
 local function reply(index, data)
   requests[index].done({ code = 0, stdout = vim.json.encode(data), stderr = '' })

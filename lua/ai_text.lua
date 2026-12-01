@@ -1564,17 +1564,17 @@ end
 M._duplicate_review_snapshot = duplicate_review_snapshot
 
 local function inherit_duplicate_review(buf, review, codes, rewritten_body)
-  if type(review) ~= 'table' or not vim.api.nvim_buf_is_valid(buf) then return false end
-  if vim.b[buf].pubble_duplicate_checked_body ~= review.body then return false end
-  if review.editions ~= nil and not vim.deep_equal(review.editions, codes) then return false end
+  if type(review) ~= 'table' or not vim.api.nvim_buf_is_valid(buf) then return false, 'no_current_source_review' end
+  if vim.b[buf].pubble_duplicate_checked_body ~= review.body then return false, 'source_review_changed' end
+  if review.editions ~= nil and not vim.deep_equal(review.editions, codes) then return false, 'editions_changed' end
   local current_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local current_body = editorial_body_text(current_lines)
-  if rewritten_body ~= nil and current_body ~= rewritten_body then return false end
-  if review.scope ~= M._duplicate_scope_hint(current_lines) then return false end
+  if rewritten_body ~= nil and current_body ~= rewritten_body then return false, 'rewritten_body_changed' end
+  if review.scope ~= M._duplicate_scope_hint(current_lines) then return false, 'edition_control_changed' end
   vim.b[buf].pubble_duplicate_checked_body = current_body
   vim.b[buf].pubble_duplicate_checked_scope = review.scope
   vim.b[buf].pubble_duplicate_checked_editions = vim.deepcopy(codes or {})
-  return true
+  return true, 'review_matches'
 end
 M._inherit_duplicate_review = inherit_duplicate_review
 
@@ -1653,12 +1653,14 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
     if done then done(false) end
     return
   end
-  if type(codes) ~= "table" or #codes == 0
+  local no_editions = type(codes) ~= "table" or #codes == 0
+  if no_editions
       or (stage ~= 'verzenden' and vim.deep_equal(vim.b[buf].pubble_duplicate_editing_review,
         M._duplicate_editing_revision(buf, codes)))
       or (duplicate_check_is_current(buf) and (not review_agenda or M._agenda_duplicate_is_current(buf, codes))) then
     workflow_log.diagnostic(buf, 'Doublurecontrole · Vervolg', {
-      status = 'reused', reason = 'current_review', request_mode = stage,
+      status = no_editions and 'skipped' or 'reused',
+      reason = no_editions and 'no_editions' or 'current_review', request_mode = stage,
     })
     settle_duplicate_calendar_gate(buf, true)
     if done then done(true) end
@@ -1666,6 +1668,9 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
   end
   vim.b[buf].pubble_duplicate_gate_pending = true
   if vim.b[buf].pubble_duplicate_check_running == true then
+    workflow_log.diagnostic(buf, 'Doublurecontrole · Vervolg', {
+      status = 'skipped', reason = 'already_running', request_mode = stage,
+    })
     if done then done(false) end
     return
   end
@@ -1705,16 +1710,12 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
     '--with-agenda',
   }
   if stage == 'hercontroleren' then table.insert(command, '--review-all') end
-  if stage ~= 'hercontroleren' then
-    local web_status = M._web_duplicate_review_status(buf)
-    if web_status == 'current_review' then
-      table.insert(command, '--skip-web')
-    elseif stage == 'verzenden' then
-      workflow_log.diagnostic(buf, 'Doublurecontrole · Web', {
-        status = 'checking', reason = web_status, request_mode = stage,
-      })
-    end
-  end
+  local web_status = stage == 'hercontroleren' and 'manual_recheck' or M._web_duplicate_review_status(buf)
+  local skip_web = web_status == 'current_review'
+  if skip_web then table.insert(command, '--skip-web') end
+  workflow_log.diagnostic(buf, 'Doublurecontrole · Web', {
+    status = skip_web and 'reused' or 'checking', reason = web_status, request_mode = stage,
+  })
   if existing_file then table.insert(command, '--skip-agenda') end
   for _, key in ipairs(stage ~= 'hercontroleren' and ignored_duplicate_keys(buf) or {}) do
     table.insert(command, "--ignore-key")
@@ -1783,6 +1784,10 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
         vim.schedule(neutralize)
       end
       if data and data.article_duplicate then
+        workflow_log.decision(buf, 'Doublurecontrole · Beoordeling', 'wel_doublure', codes)
+        workflow_log.diagnostic(buf, 'Doublurecontrole · Vervolg', {
+          status = 'stopped', reason = 'article_marked_duplicate', request_mode = stage,
+        })
         M._pending_duplicate_rewrites[buf] = nil
         notify_workflow('Artikelactie gestopt: als doublure beoordeeld.', vim.log.levels.INFO, { buf = buf })
         if done then done(false) end
@@ -1804,9 +1809,14 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
       -- review metadata may advance the revision; real edits still stop it.
       local proceed = (approved == true or continue_editing)
         and not (not early and data and data.selection_applied and not selection_transition)
+      if data and data.selection_applied then
+        workflow_log.decision(buf, 'Doublurecontrole · Beoordeling', 'keuzes_opgeslagen', codes)
+      end
       workflow_log.diagnostic(buf, 'Doublurecontrole · Vervolg', {
         status = proceed and (early and 'continue_editing' or 'continue_send') or 'stopped',
-        reason = selection_transition and 'review_metadata_applied' or 'review_closed', request_mode = stage,
+        reason = selection_transition and 'review_metadata_applied'
+          or approved == true and 'check_approved' or data and 'review_closed' or 'no_result',
+        request_mode = stage,
       })
       if done then done(proceed) end
       local waiting = M._pending_duplicate_rewrites[buf]
@@ -1858,7 +1868,7 @@ local function check_duplicate_stage(buf, codes, stage, done, existing_file, rev
       on_mark = function(candidate, marked)
         if candidate.kind == 'agenda' then
           if not is_current() then marked(false); return end
-          require('duplicate_review').mark_agenda(candidate.review_key, marked)
+          require('duplicate_review').mark_agenda(candidate.review_key, marked, buf)
           return
         end
         if same_source() then remember_ignored_duplicates(buf, { candidates = { candidate } }) end
@@ -2820,6 +2830,7 @@ M._edition_mode_choice_async = function(_, names, strategy, done, force_general)
   end
   require('user_dialog').select(items, {
     prompt = prompt,
+    log_action = 'Herschrijven · Krantversiekeuze',
     -- Telescope toont een prompt op één regel en kapt deze motivatie af.
     -- Alleen dit menu gebruikt de bestaande ombrekende, annuleerbare overlay.
     native = true,
@@ -3247,8 +3258,11 @@ local function post_full_article_rewrite(options)
         settle_duplicate_calendar_gate(buf, false)
         return
       end
-      inherit_duplicate_review(buf, options.duplicate_review, codes, checked_rewrite_body)
-      check_duplicate_stage(buf, codes, "herschrijven", function(checked)
+      local inherited, reason = inherit_duplicate_review(buf, options.duplicate_review, codes, checked_rewrite_body)
+      workflow_log.diagnostic(buf, 'Doublurecontrole · Eerder akkoord na herschrijven', {
+        status = inherited and 'reused' or 'unavailable', reason = reason, request_mode = 'na_herschrijven',
+      })
+      check_duplicate_stage(buf, codes, "na_herschrijven", function(checked)
         if not checked then return end
         start_metadata_and_facebook_after_duplicate()
         if edition_mode == "splitsen" then
@@ -3490,14 +3504,6 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
   end
   end
 
-  -- De zichtbare logregels horen niet bij de instellingen waarover het advies
-  -- is gegeven. Gebruik dezelfde presentatiefilter als andere revisiecontroles;
-  -- echte kopregels en vrije notities blijven wel onderdeel van de bewaking.
-  local function advice_controls_text(current_lines)
-    local _, controls = split_article_parts(require('article_notices').content_lines(current_lines))
-    return table.concat(controls, '\n')
-  end
-
   -- Ook na import eerst de bestemming bepalen: de moduskeuze moet vóór de
   -- AI-call vallen, zodat de algemene versie rechtstreeks het origineel krijgt.
   local function with_resolved(resolved)
@@ -3510,20 +3516,28 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
     local codes = resolved and type(resolved.editions) == "table" and resolved.editions or {}
     local names = resolved and resolved.names or nil
     local strategy = resolved and resolved.rewrite_strategies
-    local advice_control_text
+    local advice_controls
+    local function controls_for_advice(lines)
+      -- Het schrijfadvies kan zelf een logregel boven de artikelgrens zetten.
+      local _, controls = split_article_parts(require('article_notices').content_lines(lines))
+      return controls
+    end
     local function continue_after_mode_choice(choice)
       if not vim.api.nvim_buf_is_valid(buf) then return end
       if vim.b[buf].editorial_rewrite_generation ~= generation then return end
-      if editorial_body_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) ~= resolve_body then
+      local current_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      if editorial_body_text(current_lines) ~= resolve_body then
         notify_workflow("Herschrijven geannuleerd: de buffer is tijdens de keuze gewijzigd. Start opnieuw.", vim.log.levels.WARN)
         return
       end
-      if advice_control_text and advice_controls_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) ~= advice_control_text then
+      if advice_controls and not vim.deep_equal(controls_for_advice(current_lines), advice_controls) then
         notify_workflow('Herschrijven geannuleerd: de artikelinstellingen zijn tijdens de keuze gewijzigd. Start opnieuw.',
           vim.log.levels.WARN)
         return
       end
       if #codes >= 2 then
+        workflow_log.decision(buf, 'Herschrijven · Strategie',
+          choice == 0 and 'annuleren' or choice == 1 and 'algemeen' or 'gericht', codes)
         if choice == 0 then
           notify_workflow("Herschrijven geannuleerd.", vim.log.levels.INFO)
           return
@@ -3558,7 +3572,7 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
         run_rewrite()
         return
       end
-      check_duplicate_stage(buf, codes, "herschrijven", function(approved)
+      check_duplicate_stage(buf, codes, "voor_herschrijven", function(approved)
         if not approved or not vim.api.nvim_buf_is_valid(buf) then return end
         if editorial_body_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) ~= resolve_body then
           -- Tijdens de leescontrole mag worden geredigeerd. Start de echte
@@ -3568,13 +3582,13 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
       end)
     end
     if #codes >= 2 then
-      advice_control_text = advice_controls_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+      advice_controls = controls_for_advice(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
       M._edition_advice_async(buf, input, codes, strategy, function(advised)
         if not vim.api.nvim_buf_is_valid(buf)
             or vim.b[buf].editorial_rewrite_generation ~= generation then return end
         local current_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
         if editorial_body_text(current_lines) ~= resolve_body
-            or advice_controls_text(current_lines) ~= advice_control_text then
+            or not vim.deep_equal(controls_for_advice(current_lines), advice_controls) then
           notify_workflow('Herschrijven geannuleerd: de tekst is tijdens het advies gewijzigd. Start opnieuw.',
             vim.log.levels.WARN)
           return
@@ -3747,7 +3761,7 @@ local function agenda_duplicate_prompt(buf, data, done, publication)
       or 'Doorgaan met bewerken, zonder agendabericht te maken',
     cancel_label = publication and 'Verzending afbreken' or 'Sluiten; agenda-keuze uitstellen, bewerken kan verder',
     on_mark = function(candidate, marked)
-      require('duplicate_review').mark_agenda(candidate.review_key, marked)
+      require('duplicate_review').mark_agenda(candidate.review_key, marked, buf)
     end,
     is_current = function()
       return vim.api.nvim_buf_is_valid(buf)
@@ -6029,6 +6043,18 @@ function M._finish_publication_planning(buf, generation)
   return true
 end
 
+function M._notify_publication_preflight_failure(buf, reason)
+  local detail = vim.trim(reason or '')
+  local guidance = 'Pas dit aan en druk opnieuw op <leader>aw.'
+  if detail == '' or detail:find('Traceback (most recent call last):', 1, true)
+      or detail == 'Proces kon niet starten.' then
+    detail = 'De verzendcontrole kon niet worden afgerond. Bekijk :TexttoolsLog.'
+    guidance = 'Start de verzending daarna opnieuw met <leader>aw.'
+  end
+  notify_workflow('Verzending gestopt. ' .. detail .. '\n' .. guidance, vim.log.levels.ERROR,
+    { buf = buf, immediate = true, notice_key = 'publication-preflight' })
+end
+
 function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
   local buf = target_buf or vim.api.nvim_get_current_buf()
   if not vim.api.nvim_buf_is_valid(buf) then return end
@@ -6226,21 +6252,13 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       if not resolved then
         vim.b[buf].calendar_send_review_pending = false
         vim.b[buf].send_requested = false
-        notify_workflow(M._edition_resolution_failure_message(
-          resolve_error,
-          'Agenda-bestemming kon niet worden bepaald. Controleer e: en probeer opnieuw met <leader>aw.'
-        ), vim.log.levels.WARN, { buf = buf })
+        M._notify_publication_preflight_failure(buf, resolve_error)
         return
       end
       if type(resolved.editions) ~= 'table' then
         vim.b[buf].calendar_send_review_pending = false
         vim.b[buf].send_requested = false
-        local reason = vim.trim(resolve_error or '')
-        notify_workflow((reason ~= ''
-            and ('Verzendcontrole mislukt: ' .. reason)
-            or 'Verzendcontrole gaf geen leesbaar resultaat.')
-          .. ' Herstel dit en probeer opnieuw met <leader>aw.',
-          vim.log.levels.WARN, { buf = buf })
+        M._notify_publication_preflight_failure(buf, resolve_error)
         return
       end
       local agenda_only_editions = type(resolved.agenda_only_editions) == 'table'
@@ -6248,8 +6266,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       if #resolved.editions == 0 and #agenda_only_editions == 0 then
         vim.b[buf].calendar_send_review_pending = false
         vim.b[buf].send_requested = false
-        notify_workflow('Geen editie gekozen. Vul e: in en probeer opnieuw met <leader>aw.',
-          vim.log.levels.WARN, { buf = buf })
+        M._notify_publication_preflight_failure(buf, 'Geen editie gekozen. Vul e: in boven het log.')
         return
       end
       local review_editions = vim.deepcopy(resolved.editions)
@@ -7415,20 +7432,17 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     "--require-article-boundary",
   }
   if skip_calendar then table.insert(resolve_cmd, "--without-calendar") end
+  local preflight_issues = require('article_activity').issue_ids(buf, { 'publication-preflight' })
   workflow_system(
     resolve_cmd,
     { text = true },
     function(resolve_result)
     notifications.schedule(function()
+      if not vim.api.nvim_buf_is_valid(buf) then return end
       local rok, resolved = pcall(vim.fn.json_decode, resolve_result.stdout or "")
       if resolve_result.code ~= 0 or not rok or type(resolved) ~= "table" or type(resolved.editions) ~= "table" then
-        local err = vim.trim(resolve_result.stderr or "")
         discard_unpublished_temp()
-        notify_workflow(
-          "Publicatievoorbereiding mislukt" .. (err ~= "" and (": " .. err) or "")
-            .. " — verzending afgebroken.",
-          vim.log.levels.ERROR
-        )
+        M._notify_publication_preflight_failure(buf, resolve_result.stderr)
         return
       end
       resolved_publication = resolved
@@ -7438,15 +7452,24 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           require('agenda_menu').artikel_plaatsen(buf)
           return
         end
-        notify_workflow('Geen editie gekozen. Vul e: in boven het log; daarna <leader>aw.', vim.log.levels.WARN)
+        M._notify_publication_preflight_failure(buf, 'Geen editie gekozen. Vul e: in boven het log.')
         return
+      end
+      if next(preflight_issues) then
+        notify_workflow('Verzendcontrole afgerond.', vim.log.levels.INFO,
+          { buf = buf, resolved = true, resolved_issues = preflight_issues, detail = true })
       end
       -- Ook de vroege conceptroute zonder foto gebruikt de datumcontrole.
       -- Leg daarom de centraal opgeloste edities vast vóór die route kan
       -- starten; anders kreeg publication_dates ten onrechte --editions "".
       resolved_editions = resolved.editions
       editie = table.concat(resolved_editions, ", ")
-      local export_ok, export_error = require('krant').ensure_category_export(buf, resolved.layout_export)
+      local layout_spec = resolved.layout_export
+      if type(layout_spec) == 'table' then
+        layout_spec = vim.deepcopy(layout_spec)
+        layout_spec.has_photo = resolved.has_photo == true
+      end
+      local export_ok, export_error = require('krant').ensure_category_export(buf, layout_spec)
       if not export_ok then
         discard_unpublished_temp()
         notifications.notify(export_error or 'Rubriekexport kon niet worden voorbereid.', vim.log.levels.ERROR)
@@ -9082,18 +9105,9 @@ function M.journalistic_neutralize(attribution_source)
             vim.api.nvim_buf_call(buf, function() M.journalistic_neutralize(vim.trim(answer)) end)
           end)
         elseif report.status == 'needs_review' then
-          local function show_comparison()
-            if not is_current() then return end
-            review.open({ source_buf = buf, original = body, report = report,
-              is_current = is_current, on_accept = function(new_body) apply(new_body, true) end })
-          end
-          if type(report.diagnostics) == 'table' and report.diagnostics.planned_edit_count then
-            local points = vim.tbl_map(function(issue) return issue.message end, report.issues)
-            review.open_points(buf, points, show_comparison)
-          else
-            show_comparison()
-          end
-          notify_workflow('AN vraagt een redactionele beslissing. De artikeltekst blijft staan.',
+          review.open({ source_buf = buf, original = body, report = report,
+            is_current = is_current, on_accept = function(new_body) apply(new_body, true) end })
+          notify_workflow('Controleer het AN-voorstel. Enter neemt de rechtertekst over, q behoudt het origineel.',
             vim.log.levels.INFO, { buf = buf, task_outcome = 'not_applied' })
         else
           apply(vim.split(vim.trim(report.article), '\n', { plain = true }), false)

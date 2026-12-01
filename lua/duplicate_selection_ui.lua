@@ -114,6 +114,7 @@ function M.show(report, callback, options)
     return choice == 'duplicate' and '[=]' or choice == 'different' and '[≠]' or '[ ]'
   end
   local buf = vim.api.nvim_create_buf(false, true)
+  vim.b[buf].texttools_activity_source = options.buf
   vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].swapfile = 'nofile', 'wipe', false
   vim.bo[buf].filetype = 'markdown'
   vim.api.nvim_buf_set_name(buf, 'Pubble doublurecontrole')

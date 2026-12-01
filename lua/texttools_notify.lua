@@ -88,7 +88,9 @@ function M.system(command, options, callback)
   local owner = scope and scope.buf or (context and context.buf)
     or (not context and (activity.current_source() or vim.api.nvim_get_current_buf()) or nil)
   local automatic = callback and owner and not (scope and scope.tracked)
+  local log, trace
   if automatic then
+    local article = activity.is_article(owner)
     serial = serial + 1
     scope = {
       action = scope and scope.action or vim.fn.fnamemodify(tostring(command[1] or 'Achtergrondtaak'), ':t'),
@@ -97,9 +99,23 @@ function M.system(command, options, callback)
     }
     activity.start(owner, scope.id, scope.action)
     if await_result then activity.defer_result(owner, scope.id) end
+    if article then
+      log = require('workflow_log')
+      trace = log.start(owner, scope.action, nil, true)
+      options.env = vim.tbl_extend('force', log.environment(trace), options.env or {})
+    end
   end
   local bound = callback and M.bind(owner, function(result)
     if automatic then activity.finish(owner, scope.id) end
+    if trace then
+      local outcome = result.signal and result.signal ~= 0 and 'terminated'
+        or (result.code == 0 and 'succeeded' or 'failed')
+      log.finish(trace, outcome, {
+        exit_code = result.code,
+        signal = result.signal,
+        error = outcome == 'failed' and 'ProcessExit' or nil,
+      })
+    end
     callback(result)
   end, scope) or nil
   if options and (type(options.stdout) == 'function' or type(options.stderr) == 'function') then
@@ -110,6 +126,7 @@ function M.system(command, options, callback)
   end
   local started, process = pcall(vim.system, command, options, bound)
   if not started then
+    if trace then log.finish(trace, 'failed', { error = 'ProcessStartError' }) end
     if automatic then
       if await_result then activity.result(owner, scope.id, 'failed') end
       activity.finish(owner, scope.id)
@@ -144,7 +161,13 @@ local function record(message, level, options)
 end
 
 function M.notify(message, level, options)
-  if record(message, level, options) then return end
+  if record(message, level, options) then
+    if options and options.immediate and options.buf == vim.api.nvim_get_current_buf() then
+      local highlight = (level or vim.log.levels.INFO) >= vim.log.levels.ERROR and 'ErrorMsg' or 'WarningMsg'
+      vim.api.nvim_echo({ { message, highlight } }, false, {})
+    end
+    return
+  end
   vim.notify(message, level, options)
 end
 

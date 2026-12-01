@@ -363,7 +363,10 @@ uit. Het advies controleert alleen de actuele importtekst en splitst niets
 automatisch.
 
 Het logboek opent in hetzelfde venster. `e` wisselt tussen de volledige
-historie en een korte samenvatting; `l` opent de technische tijdlijn. `q` gaat
+historie en een korte samenvatting. `l` opent de technische tijdlijn voor het
+artikelbestand, inclusief eerdere sessies met dat bestand. Die legt
+Texttools-acties, procesuitkomsten, keuzes en redenen voor hergebruik of
+een nieuwe doublurecontrole vast. `q` gaat
 een scherm terug, ook tijdens werk. De taakmeldingen blijven staan; taken worden niet
 ook in de logboekkop of statusbalk herhaald. De bestaande
 toets `a` markeert meldingen in de historie als gelezen, niet als opgelost;
@@ -852,39 +855,18 @@ niet meer tegen. Jouw tussentijdse edits blijven beschermd en bewerkbaar.
 Hiervoor moeten Texttools en deze configuratie samen bijgewerkt zijn;
 herstart Neovim om de clientcorrectie te laden.
 
-Bij afgewezen citaatwijzigingen toont AR boven het artikel kort wat er misging.
-Met `<leader>kl` lees je de volledige genoemde passage en vervolgstap. De bron
-blijft behouden; een nieuwe poging staat opnieuw in de historie. Een oude
-importfout met een sluitend aanhalingsteken in een automatische weblink wordt
-door de kern als opmaak behandeld. Echte gewijzigde citaatwoorden blijven
-afgewezen, ook wanneer het om een spelfout in het broncitaat gaat.
+Vrije herschrijvingen herstellen herkenbare citaatgrenzen lokaal. Een woordelijke
+vraag uit gewone bronproza blijft gewone tekst. Als een toegeschreven broncitaat
+een sluitteken mist en het voorstel de volgende alinea letterlijk binnen het
+citaat trekt, herstelt Texttools de grens. Een kleine taalcorrectie kan alleen
+na gerichte beoordeling worden toegelaten.
 
-Vrije AR/AP mogen een letterlijk deelcitaat van minstens vijf volledige woorden
-overnemen uit één broncitaat. Gewijzigde woorden of samengeplakte fragmenten
-blijven afgewezen. AN en kranttijd behouden hun striktere regels. Iedere
-misgelopen poging blijft apart in de historie en het technische log, ook binnen
-dezelfde minuut; boven het artikel staat de actuele foutmelding.
-
-Bij een echte citaatafwijking in AR/AP blijft het voorstel nu beschikbaar in
-een vergelijkingstab: links de beschermde bron, rechts het bewerkbare voorstel.
-Boven staat een blijvend statusoverzicht: wachten op correctie, lokaal controleren,
-of nog afgekeurd. Het toont per citaat de mogelijke bronpassage en het voorstel,
-met woordverschillen in kleur. Mogelijke bronpassages zijn vergelijkingshulp,
-geen bewijs dat de gewijzigde uitspraak klopt. `]q` / `[q` springt naar het
-volgende/vorige afwijkende citaat. Lange passages kun je in het overzicht
-scrollen (`Ctrl-w k`, daarna `j/k`; `Ctrl-w p` terug naar het voorstel).
-Na een eigen wijziging vermeldt het overzicht dat de vorige controle verouderd is.
-Specifieke citaatregels zijn genummerd en gemarkeerd. Herstel rechts; `<leader>aY` controleert
-lokaal opnieuw en neemt alleen een geldig voorstel over: het is geen knop om
-een citaatafwijking toch goed te keuren. `q` behoudt de bron,
-`?` geeft uitleg. Escape behoudt zijn gewone werking. Bij meerdere kranten komen
-deze vergelijkingen één voor één. Tijdens zo'n beoordeling is AW op de bron
-geblokkeerd; er wordt niets automatisch verzonden. Nieuwe kopgegevens/socials
-blijven behouden; echte bodywijzigingen blokkeren een oud voorstel.
-Technische fouten geven hun eigen foutmelding, zonder broncorrectie te vragen.
-De prompt expliciteert citaatbehoud; dat is preventie zonder nieuwe AI-call.
-Alleen een handmatige aY-hercontrole start één extra lokaal Pythonproces, zonder
-AI of Pubble. De vergelijking is tijdelijk: sluiten/herstart behoudt de bron.
+Bij een resterende citaatafwijking zet AR/AP één controlepunt boven het
+bewerkbare voorstel. Je ziet de reden, de bronwoorden als die zijn gevonden
+en de woorden in het voorstel. Pas het gemarkeerde citaat aan en druk op
+`<leader>aY` om opnieuw te controleren en een geldig voorstel over te nemen.
+Met `q` behoud je de oorspronkelijke tekst. Bij meerdere punten wissel je
+met `]q` en `[q`. Tijdens de beoordeling wacht publicatie op de uitkomst.
 
 Bij een datumgebonden aankondiging biedt de deadlinevraag dezelfde keuzes per
 krant, ook tijdens een nog lopende actieperiode met losse bijeenkomsten.
@@ -1287,7 +1269,6 @@ Texttools-CI test op zijn beurt de huidige Python-code tegen de publieke
 NeoVim-`master`, zonder extra toegangssleutel. Beide kanten installeren de
 Python-dependencies uit `uv.lock` en gebruiken NeoVim 0.12.3.
 
-
 ### E-mailinvoer en documentbijlagen (18 november 2026)
 
 E-mailinvoer gebruikt de gedeelde Python-kern van Texttools. Een lokale
@@ -1302,3 +1283,12 @@ past late tekst niet toe als de buffer is gewijzigd of gesloten. Het openen
 van Apple Mail-concepten bij rubriekherinneringen loopt ook asynchroon, met een
 timeout en bescherming tegen dubbel starten. Er wordt nooit automatisch mail
 verstuurd. Tests: `document_import.lua`, `mail_async.lua`.
+
+### Actuele citaatvergelijking
+
+Na wijzigingen in een citaatvoorstel ververst het controleoverzicht automatisch
+na een korte typepauze. Dit is een lokale controle, zonder AI of automatisch
+overnemen. `<leader>aY` controleert expliciet opnieuw en neemt alleen bij akkoord
+over; bij kleine mogelijke taalcorrecties kan één gerichte AI-beoordeling volgen.
+`q` behoudt de bron. De uitleg vermeldt waarom een passage nog controle vraagt.
+Nieuwere bron- of voorstelwijzigingen worden nooit door late resultaten vervangen.

@@ -296,14 +296,14 @@ end
 function M.setup()
   if M._setup_done then return end
   M._setup_done = true
-  vim.api.nvim_create_user_command('WebDoublures', function(opts)
+  require('workflow_log').command('WebDoublures', function(opts)
     M.run(opts.args ~= '' and opts.args or 'all')
   end, {
     nargs = '?',
     complete = function() return { 'all', 'B', 'SW', 'ST', 'D', 'Z', 'K' } end,
     desc = 'Zoek actieve webartikel-doublures binnen één of alle sites',
   })
-  vim.keymap.set('n', '<leader>kd', M.menu, {
+  require('workflow_log').keymap('n', '<leader>kd', M.menu, {
     desc = '[K]rant web[d]oublures (per site)',
   })
 end

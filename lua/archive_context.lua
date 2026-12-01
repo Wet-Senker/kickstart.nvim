@@ -116,11 +116,11 @@ local function open_review(source_buf, document, offset)
     vim.b[buf].archive_context_review = true
     vim.b[buf].archive_context_source = source_buf
     context_help.register(buf, function(target) return help_entry(target) end)
-    vim.keymap.set('n', '<leader>as', function() M.summarise(buf) end, {
+    require('workflow_log').keymap('n', '<leader>as', function() M.summarise(buf) end, {
       buffer = buf,
       desc = '[A]rchief [s]amenvatten tot achtergrond',
     })
-    vim.keymap.set('n', '<leader>aa', function() M.search(source_buf) end, {
+    require('workflow_log').keymap('n', '<leader>aa', function() M.search(source_buf) end, {
       buffer = buf,
       desc = '[A]rchief: volgende vijf verhalen',
     })
@@ -293,10 +293,10 @@ end
 function M.setup()
   if M._setup_done then return end
   M._setup_done = true
-  vim.api.nvim_create_user_command('Archief', function() M.search() end, {
+  require('workflow_log').command('Archief', function() M.search() end, {
     desc = 'Eerder geschreven artikelen over dit onderwerp zoeken',
   })
-  vim.keymap.set('n', '<leader>aa', function() M.search() end, {
+  require('workflow_log').keymap('n', '<leader>aa', function() M.search() end, {
     desc = '[A]rchief: eerder geschreven over dit onderwerp',
   })
 end

@@ -324,6 +324,50 @@ assert(default_command:find('journalistiek_schrijven', 1, true)
   'stille De-Brug-default kreeg onterecht een lokale editieprompt')
 vim.api.nvim_buf_delete(target, { force = true })
 
+-- Het schrijfadvies verschijnt als echte logregel boven de artikelgrens.
+-- Die eigen melding mag de keuze niet blokkeren; een gewijzigde e: wel.
+ai._edition_mode_choice_async = original_choice
+for _, change_editions in ipairs({ false, true }) do
+  target = make_buffer()
+  local menu_done, general, rewrite_count = nil, nil, 0
+  dialog.select = function(items, _, done)
+    general = items[2]
+    menu_done = done
+  end
+  local advised = vim.tbl_extend('force', strategy, {
+    assessment_status = 'assessed',
+    recommendation_reason = 'Testadvies voor editie B en SW.',
+  })
+  vim.system = function(command, _, callback)
+    if vim.tbl_contains(command, '--resolve-editions') then
+      callback { code = 0, stdout = vim.json.encode {
+        editions = { 'B', 'SW' }, rewrite_strategies = strategy,
+      } }
+    elseif vim.tbl_contains(command, 'advise') then
+      callback { code = 0, stdout = vim.json.encode { contract_version = 1, strategy = advised } }
+    elseif is_rewrite(command) then
+      assert(command[2] == 'krantversie_algemeen')
+      rewrite_count = rewrite_count + 1
+    else
+      error('Onverwachte opdracht: ' .. vim.inspect(command))
+    end
+    return {}
+  end
+  ai.rewrite_article_buffer()
+  assert(vim.wait(1000, function() return menu_done ~= nil end, 20), 'modusmenu ontbreekt')
+  vim.api.nvim_buf_set_lines(target, 2, 2, false, {
+    '=== LOG ===', '[12:34] Testadvies voor editie B en SW.', '',
+  })
+  if change_editions then
+    vim.api.nvim_buf_set_lines(target, 0, 1, false, { 'e: B' })
+  end
+  menu_done(general)
+  assert(rewrite_count == (change_editions and 0 or 1),
+    'algemene versie startte niet na logregel, of startte ondanks gewijzigde editie')
+  vim.api.nvim_buf_delete(target, { force = true })
+end
+dialog.select = original_select
+
 ai._edition_mode_choice_async = original_choice
 ai._edition_variant_runner = original_variant_runner
 ai.tussenkopjes_streamer = original_structure

@@ -258,14 +258,14 @@ end
 function M.setup()
   if M._setup_done then return end
   M._setup_done = true
-  vim.api.nvim_create_user_command('RubriekScan', function(opts)
+  require('workflow_log').command('RubriekScan', function(opts)
     M.run(opts.args ~= '' and opts.args or 'all')
   end, {
     nargs = '?',
     complete = function() return { 'all', 'B', 'SW', 'ST', 'D', 'Z', 'K' } end,
     desc = 'Scan actieve webartikelen op een waarschijnlijke rubriek (read-only)',
   })
-  vim.keymap.set('n', '<leader>kr', M.menu, {
+  require('workflow_log').keymap('n', '<leader>kr', M.menu, {
     desc = '[K]rant [r]ubriekscan (per site)',
   })
 end

@@ -27,9 +27,11 @@ for _, review in ipairs({ false, true }) do
   callback({ code = 0, stderr = '', stdout = vim.json.encode { version = 1,
     source_sha256 = vim.fn.sha256(source), status = review and 'needs_review' or 'ready',
     article = 'Nieuwe kop\n\nBewerkte artikeltekst.',
+    diagnostics = { planned_edit_count = 1 },
     issues = review and { { code = 'numbers', message = 'Controleer de wijziging.' } } or {} } })
   if review then
     wait(function() return vim.b.texttools_proposal_review == true end)
+    assert(vim.wo.diff and vim.wo.winbar:find('Enter overnemen', 1, true))
     -- Nog een edit buiten de body terwijl de vergelijkingsweergave open is.
     vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'Extra socialregel.' })
     vim.cmd('ArtikelBewerkingOvernemen')

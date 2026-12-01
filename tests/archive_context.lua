@@ -7,11 +7,13 @@ local source = table.concat(vim.fn.readfile(repo_root .. '/lua/archive_context.l
 
 -- Een functie zonder mapping is onbereikbaar voor de redacteur (principe 12).
 assert(
-  source:find("vim.keymap.set('n', '<leader>aa'", 1, true),
+  source:find(".keymap('n', '<leader>aa'", 1, true)
+    or source:find("vim.keymap.set('n', '<leader>aa'", 1, true),
   'geen registratie van <leader>aa'
 )
 assert(
-  source:find("vim.keymap.set('n', '<leader>as'", 1, true),
+  source:find(".keymap('n', '<leader>as'", 1, true)
+    or source:find("vim.keymap.set('n', '<leader>as'", 1, true),
   'geen registratie van <leader>as'
 )
 assert(type(archive.search) == 'function', 'search ontbreekt')
