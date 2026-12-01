@@ -7665,8 +7665,10 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             vim.b[buf].publication_calendar_skip = calendar_skip_source(buf)
             M.pubble_send(buf, true, agenda_reviewed)
           elseif choice == complete_article then
+            local hint = resolved.calendar_completion_hint
             notifications.notify(
-              "Vul de ontbrekende gegevens aan onder ## Kalender en druk daarna opnieuw <leader>aw.",
+              (type(hint) == "string" and hint or "Vul de ontbrekende gegevens aan onder ## Kalender.")
+                .. " Druk daarna opnieuw <leader>aw.",
               vim.log.levels.INFO
             )
           else
