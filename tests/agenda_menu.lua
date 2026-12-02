@@ -34,6 +34,23 @@ local article_publish_map = vim.fn.maparg('<leader>kA', 'n', false, true)
 assert(type(article_publish_map) == 'table' and article_publish_map.desc:find('alleen', 1, true),
   'globale leader voor alleen agenda ontbreekt')
 
+do
+  local variant = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(variant, 0, -1, false, {
+    '=== ARTIKEL ===', 'Kop', '## Editieversies', '### SW', '#### Kalender', 'Titel: Open dag',
+  })
+  local dialog = require('user_dialog')
+  local original_confirm, confirmed = dialog.confirm, false
+  dialog.confirm = function(prompt)
+    confirmed = prompt:find('Alleen het gecontroleerde agenda%-item') ~= nil
+    return 2
+  end
+  module.artikel_plaatsen(variant)
+  dialog.confirm = original_confirm
+  vim.api.nvim_buf_delete(variant, { force = true })
+  assert(confirmed, 'agenda-only accepteerde geen kalender in een gekozen krantversie')
+end
+
 -- Import-render: controle, doublures, nieuw, normalisatie.
 local import_lines = module._render_import {
   read_incomplete = false,

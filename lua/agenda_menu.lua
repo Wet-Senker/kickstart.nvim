@@ -529,7 +529,8 @@ function M.artikel_plaatsen(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   if not vim.api.nvim_buf_is_valid(buf) then return end
   local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
-  if not text:match('\n## Kalender%s*\n') and not text:match('^## Kalender%s*\n') then
+  if not text:match('\n## Kalender%s*\n') and not text:match('^## Kalender%s*\n')
+      and not text:match('\n#### Kalender%s*\n') then
     notifications.notify('Geen bewerkbaar ## Kalender-blok gevonden. Maak dit eerst met <leader>ac.', vim.log.levels.WARN)
     return
   end

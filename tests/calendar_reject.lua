@@ -14,6 +14,7 @@ end
 -- 1. _agenda_mode_from_lines: drie standen + aliassen.
 eq(ai._agenda_mode_from_lines({ "agenda: nee", "", "Tekst" }), "off", "nee")
 eq(ai._agenda_mode_from_lines({ "agenda: f", "", "Tekst" }), "off", "f")
+eq(ai._agenda_mode_from_lines({ "Agenda: FaLsE", "", "Tekst" }), "off", "false zonder hoofdlettergevoeligheid")
 eq(ai._agenda_mode_from_lines({ "agenda: ja", "", "Tekst" }), "on", "ja")
 eq(ai._agenda_mode_from_lines({ "cal: x", "", "Tekst" }), "on", "cal x")
 eq(ai._agenda_mode_from_lines({ "calendar: x", "", "Tekst" }), "on", "calendar x")
@@ -25,6 +26,9 @@ eq(ai._agenda_mode_from_lines({
 eq(ai._agenda_mode_from_lines({
   "---", "calendar_disabled: true", "---", "", "e: B", "", "=== ARTIKEL ===", "", "Concert",
 }), "off", "weigering bewaard in frontmatter")
+eq(ai._agenda_mode_from_lines({
+  "---", "calendar_disabled: true", "---", "", "Agenda: TrUe", "", "=== ARTIKEL ===", "", "Concert",
+}), "on", "expliciete true heractiveert agenda")
 
 -- 2. reject_calendar: sectie weg, cache gewist, agenda: nee bovenaan.
 local buf = vim.api.nvim_create_buf(false, true)

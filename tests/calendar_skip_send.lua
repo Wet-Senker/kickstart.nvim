@@ -22,11 +22,12 @@ vim.fn.writefile(lines, path)
 local buf = open_source()
 local question, sends, timing, resolve, resume_file = nil, 0, 0, 0, nil
 local archive = root .. '/archief.md'
-local completion_hint = 'Vul Herhaling, Dagen, Herhaal tot, Tijd en Eindtijd in.'
+local completion_hint = 'Vul Herhaling, Dagen, Herhaal tot, Tijd en Eindtijd in. Open in de browser het tabblad Herhaling.'
 local function wait(predicate) assert(vim.wait(4000, predicate, 5), 'agenda overslaan bleef hangen') end
 require('publication_dates').review = function(_, _, _, _, done) done('ready') end
 vim.ui.select = function(items, opts, done)
   assert(opts.prompt:find('Openingsschema', 1, true) and items[1] == 'Web en print toch plaatsen')
+  assert(opts.prompt:find('in de browser', 1, true) and items[3] == 'Agenda uitzetten (agenda: nee)')
   assert(not question, 'dubbele agendavraag')
   question = function(index)
     question = nil
@@ -117,4 +118,15 @@ wait(function() return question ~= nil end)
 question(2)
 assert(message == completion_hint .. ' Druk daarna opnieuw <leader>aw.')
 assert(sends == 2)
+
+ai.pubble_send(changed, true, true)
+wait(function() return question ~= nil end)
+question(3)
+wait(function()
+  return not vim.b[changed].calendar_send_review_pending
+    and vim.tbl_contains(vim.api.nvim_buf_get_lines(changed, 0, -1, false), 'agenda: nee')
+end)
+local disabled = vim.api.nvim_buf_get_lines(changed, 0, -1, false)
+assert(vim.tbl_contains(disabled, 'calendar_disabled: true') and vim.tbl_contains(disabled, '## Kalender'))
+assert(sends == 2, 'agenda uitzetten startte ten onrechte een verzending')
 print('calendar skip send: OK')

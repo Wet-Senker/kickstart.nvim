@@ -29,5 +29,6 @@ for _, multiple in ipairs { false, true } do
   assert(vim.deep_equal(snapshot, lines), 'weergave veranderde bron/IDs')
   local message = ai._calendar_notice(lines)
   assert(message:find('Herhaal tot', 1, true) and message:find('Uitgesloten datums controleren', 1, true))
+  assert(message:find('tabblad Herhaling in Pubble', 1, true))
 end
 print 'calendar schedule: OK'

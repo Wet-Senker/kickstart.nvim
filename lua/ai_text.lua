@@ -588,7 +588,7 @@ local function _agenda_mode_from_lines(lines)
       end
     end
   end
-  return disabled_in_frontmatter and "off" or mode
+  return mode == "auto" and disabled_in_frontmatter and "off" or mode
 end
 M._agenda_mode_from_lines = _agenda_mode_from_lines
 
@@ -4180,7 +4180,7 @@ local function build_calendar_section_lines(lines)
     city = "Stad (`Stad: ...`)",
     calendar_body = "agendatekst (na een lege regel onder de velden)",
     recurrence_until = "Herhaal tot (`Herhaal tot: YYYY-MM-DD`)",
-    schedule_mode = "Openingsschema (vul Herhaling/Dagen in of kies Agendavorm: doorlopend)",
+    schedule_mode = "Openingsschema (vul Herhaling, Dagen en Herhaal tot in)",
     recurrence_exclusions_note = "Uitsluitingen (vul Uitgesloten datums in en verwijder Uitsluitingen controleren)",
   }
 
@@ -4308,11 +4308,13 @@ local function calendar_notice(meta_lines)
     recurrence_exclusions_note = 'Uitgesloten datums controleren',
   }
   local details = {}
+  local needs_opening_schedule = false
   for index, item in ipairs(items) do
     local missing, seen = {}, {}
     local raw = item.missing_event_fields
     if type(raw) == 'string' then raw = { raw } end
     for _, field in ipairs(type(raw) == 'table' and raw or {}) do
+      if field == 'schedule_mode' or field == 'recurrence_until' then needs_opening_schedule = true end
       local label = labels[field] or field
       if not seen[label] then missing[#missing + 1] = label; seen[label] = true end
     end
@@ -4328,8 +4330,11 @@ local function calendar_notice(meta_lines)
   end
   local message = 'Kalendergegevens toegevoegd.'
   if #details > 0 then
-    return message .. ' LET OP: ' .. table.concat(details, ' ')
-      .. (missing_fields and ' Vul aan bij ## Kalender.' or ' Controleer ## Kalender.'), vim.log.levels.WARN
+    local hint = missing_fields and ' Vul aan bij ## Kalender.' or ' Controleer ## Kalender.'
+    if needs_opening_schedule then
+      hint = hint .. ' Regel je dit in de browser, vul dan het tabblad Herhaling in Pubble aan.'
+    end
+    return message .. ' LET OP: ' .. table.concat(details, ' ') .. hint, vim.log.levels.WARN
   end
   return message, vim.log.levels.INFO
 end
@@ -6237,6 +6242,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
   local chosen_skip = vim.b[buf].publication_calendar_skip
   local without_calendar = vim.b[buf].recovery_without_calendar == true
     or (chosen_skip ~= nil and vim.deep_equal(chosen_skip, calendar_skip_source(buf)))
+    or _agenda_mode_from_lines(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) == 'off'
   if not without_calendar then vim.b[buf].publication_calendar_skip = nil end
   local calendar_action, calendar_body
   if not without_calendar then calendar_action, calendar_body = calendar_decision_before_send(buf) end
@@ -7650,9 +7656,12 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         local missing_label = table.concat(calendar_missing, ", ")
         local publish_without = "Web en print toch plaatsen"
         local complete_article = "Bericht aanvullen"
+        local disable_agenda = "Agenda uitzetten (agenda: nee)"
+        local hint = type(resolved.calendar_completion_hint) == "string" and resolved.calendar_completion_hint
+          or "Vul de ontbrekende gegevens aan onder ## Kalender."
         vim.b[buf].calendar_send_review_pending = true
-        vim.ui.select({ publish_without, complete_article }, {
-          prompt = "Agenda-item niet geplaatst — ontbreekt: " .. missing_label .. ". Wat wil je doen?",
+        vim.ui.select({ publish_without, complete_article, disable_agenda }, {
+          prompt = "Agenda-item wacht op " .. missing_label .. ".\n" .. hint,
           source_buf = buf,
         }, function(choice)
           if not vim.api.nvim_buf_is_valid(buf) then return end
@@ -7665,12 +7674,18 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             vim.b[buf].publication_calendar_skip = calendar_skip_source(buf)
             M.pubble_send(buf, true, agenda_reviewed)
           elseif choice == complete_article then
-            local hint = resolved.calendar_completion_hint
-            notifications.notify(
-              (type(hint) == "string" and hint or "Vul de ontbrekende gegevens aan onder ## Kalender.")
-                .. " Druk daarna opnieuw <leader>aw.",
-              vim.log.levels.INFO
-            )
+            notifications.notify(hint .. " Druk daarna opnieuw <leader>aw.", vim.log.levels.INFO)
+          elseif choice == disable_agenda then
+            M._cancel_calendar_preparation(buf)
+            vim.b[buf].calendar_send_review_pending = true
+            M._calendar_transition(buf, 'disable', {}, function(data)
+              if not vim.api.nvim_buf_is_valid(buf) then return end
+              vim.b[buf].calendar_send_review_pending = false
+              if data then
+                notify_workflow('Agenda uitgezet boven het artikel (agenda: nee). Druk op <leader>aw voor web en print.',
+                  vim.log.levels.INFO, { buf = buf, inline = true, notice_key = 'calendar', resolved = true })
+              end
+            end)
           else
             notify_workflow("Verzending geannuleerd.", vim.log.levels.INFO)
           end
