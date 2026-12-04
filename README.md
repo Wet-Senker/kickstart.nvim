@@ -1049,23 +1049,28 @@ aanbevolen beginselectie blijven bewust genummerd.
 
 Alle vormgevingsrubrieken gebruiken dezelfde tweestapsflow:
 
-De weekmap wordt eerst op `~/Desktop` gezocht, daarna onder
-`~/Documents/1.Brugmedia/Brug`. Hetzelfde berekende weeknummer geldt voor beide
+De weekmap wordt eerst onder `~/Documents/1.Brugmedia/Brug` gezocht, daarna op
+`~/Desktop`. Hetzelfde berekende weeknummer geldt voor beide
 locaties. Ontbreekt de map op beide plekken, dan wordt zij op het bureaublad
 aangemaakt. Dit geldt voor `WW_gemeentenieuws`, `WW_lezersnieuws` en
 `WW_ondernemen_in_kampen`; de bestaande naam `WW Gemeentenieuws` wordt ook
 herkend. De gekozen map blijft voor foto en definitieve tekst dezelfde.
-De tweede zoeklocatie is instelbaar met `TEXTTOOLS_BRUG_EXPORT_ROOT`.
+De Brug-map is instelbaar met `TEXTTOOLS_BRUG_EXPORT_ROOT`.
 
-Ook zonder template maakt de websiterubriek Ondernemen in Kampen bij
-`<leader>aw` een exportplan voor deze weekmap. `r: ondernemen` of een uniek
-fragment zoals `r: nem` boven de artikelgrens is voldoende. Tekst en gekoppelde
-foto's worden na succesvolle publicatie geëxporteerd met een eigen
-artikelbestandsnaam. Een bestaand template-exportplan blijft behouden.
+Ook zonder template maakt `<leader>aw` een exportplan voor Lezersnieuws,
+Gemeentenieuws en Ondernemen in Kampen. Vul boven de artikelgrens bijvoorbeeld
+`r: lezer`, `r: Lezersnws`, `r: gemeentepagina` of `r: OIK` in. Een uniek
+fragment zoals `r: nem` werkt ook. Tekst en gekoppelde foto's worden na
+succesvolle publicatie geëxporteerd met een eigen artikelbestandsnaam. Een
+bestaand template-exportplan houdt zijn bestemming.
+Voor alle drie de exportmappen begint de interne werktitel per editie met
+`z - `, ook bij een exportplan uit een template of herstelbestand.
+De nummering volgt na succesvolle publicatie. Templateartikelen staan vooraan
+en andere artikelen schuiven op. De tekst en foto's schuiven samen.
 
-1. Automatische zekere herkenning of `<leader>kt` vult het template in, kopieert de gekozen foto naar Pubble
-   Inbox en de juiste weekmap, en registreert het exportdoel. Er wordt nog geen
-   `.txt`-bestand gemaakt.
+1. Automatische zekere herkenning of `<leader>kt` vult het template in en
+   registreert het exportdoel. Een gekozen lokale foto gaat naar Pubble Inbox
+   en wordt klaargezet in een verborgen submap van de weekmap.
 2. Na controle publiceert `<leader>aw` de actuele buffer en schrijft bij succes
    precies één definitieve vormgevingstekst. Raadspraat en Kamper Kiek gaan
    alleen naar `gemeentenieuws`, Ondernemen naar `ondernemen_in_kampen` en

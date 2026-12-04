@@ -147,7 +147,7 @@ for _, selected in ipairs({ jan, candidate('raadspraat', 'Niek Teune', 'Niek Teu
     if response == 'retry' then
       wait_for(function() return vim.b[target].recognized_rubric == selected.id end, 'rubriek hervatte niet na opruimen')
       local plan = assert(layout_export.pending(target))
-      assert(vim.fn.filereadable(plan.dir .. '/' .. plan.img_name) == 1)
+      assert(vim.fn.filereadable(require('layout_export').preview_path(plan)) == 1)
       assert(layout_export.pending(target), 'exportplan ontbreekt na hervatten')
       assert(text(target):find(selected.id == 'raadspraat' and 'Raadspraat CDA:' or 'Column Ondernemen in Kampen:', 1, true))
     else

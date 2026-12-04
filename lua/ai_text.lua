@@ -6809,6 +6809,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       "--require-article-boundary",
       "--result-json",
     }
+    if layout_export.pending(buf) then table.insert(cmd, "--layout-export-pending") end
     if skip_calendar then table.insert(cmd, "--without-calendar") end
     if next(display_dates) ~= nil then
       table.insert(cmd, "--display-dates")

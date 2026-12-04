@@ -709,6 +709,7 @@ local function render_template(template, content, vars)
 end
 
 local function prepare_layout_export(buf, options)
+  options.template = true
   local plan, error_message = layout_export.prepare(buf, options)
   if not plan then
     notifications.notify(error_message, vim.log.levels.ERROR)
@@ -731,7 +732,7 @@ function M.ensure_category_export(buf, spec)
     txt_name = txt_name:sub(1, -5) .. 'FOTO.txt'
   end
   local plan, err = layout_export.prepare(buf, {
-    dir = directory, txt_name = txt_name, label = spec.label,
+    dir = directory, txt_name = txt_name, label = spec.label, template = false,
   })
   return plan ~= nil, err
 end
@@ -1027,8 +1028,7 @@ function M.raadspraat_menu(target_buf, context, done)
       prepared = true
       notifications.workflow(
         'Raadspraat: ' .. naam .. ' (' .. party .. ')\n'
-        .. '→ ' .. gn_dir .. '/' .. export_base .. '.txt\n'
-        .. '→ ' .. gn_dir .. '/' .. export_base .. '.' .. photo_ext .. '\n'
+        .. '→ ' .. gn_dir .. '\n'
         .. 'Gekozen foto: ' .. vim.fn.fnamemodify(photo_src, ':t') .. '\n'
         .. 'Tekst wordt na succesvolle <leader>aw definitief weggeschreven.',
         vim.log.levels.INFO,
@@ -1200,7 +1200,7 @@ function M.ondernemen_menu(target_buf, context, done)
     notifications.workflow(
       'Ondernemen in Kampen: ' .. naam .. '\n'
       .. 'Gekozen foto: ' .. vim.fn.fnamemodify(photo_src, ':t') .. '\n'
-      .. '→ ' .. gn_dir .. '/1.ondernemen_in_kampenFOTO.' .. photo_ext .. '\n'
+      .. '→ ' .. gn_dir .. '\n'
       .. 'Tekst wordt na succesvolle <leader>aw definitief weggeschreven.',
       vim.log.levels.INFO,
       { annote = 'Rubriek', ttl = 12 }
@@ -1424,7 +1424,7 @@ function M.kamperkiek_flow(template, target_buf, candidate, done)
   prepared = true
   notifications.workflow(
     'Kamper Kiek op de Wiek\n'
-    .. '→ ' .. gn_dir .. '/2.kamperkiekFOTO.txt\n'
+    .. '→ ' .. gn_dir .. '\n'
     .. 'De uiteindelijke foto en tekst worden na succesvolle <leader>aw naar gemeentenieuws geschreven.',
     vim.log.levels.INFO,
     { annote = 'Rubriek', ttl = 12 }
@@ -1614,7 +1614,7 @@ function M.stock_rubriek_flow(config, target_buf, candidate, done)
   notifications.workflow(
     config.name .. '\n'
     .. 'Gekozen foto: ' .. vim.fn.fnamemodify(stock_src, ':t') .. '\n'
-    .. '→ ' .. ln_dir .. '/' .. img_name .. '\n'
+    .. '→ ' .. ln_dir .. '\n'
     .. 'Tekst wordt na succesvolle <leader>aw definitief weggeschreven.',
     vim.log.levels.INFO,
     { annote = 'Rubriek', ttl = 12 }

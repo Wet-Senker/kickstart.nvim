@@ -74,10 +74,11 @@ assert(raad_plan.dir == alternate_council, 'Raadspraat hergebruikte de Brug-week
 -- niet overschrijven.
 assert(raad_plan.txt_name == '1.raadspraat_CDAFOTO.txt', 'verkeerde Raadspraattekstnaam')
 assert(raad_plan.img_name == '1.raadspraat_CDAFOTO.jpg', 'verkeerde Raadspraatfotonaam')
-assert(vim.fn.filereadable(raad_plan.dir .. '/' .. raad_plan.img_name) == 1, 'Raadspraatfoto ontbreekt')
+assert(raad_plan.template == true, 'Raadspraat is niet als template geregistreerd')
 assert(vim.fn.filereadable(raad_plan.dir .. '/' .. raad_plan.txt_name) == 0, 'Raadspraattekst is te vroeg geschreven')
 vim.api.nvim_buf_set_lines(raad_buf, -1, -1, false, { '', 'Correctie na <leader>kt.' })
 local raad_path = assert(layout_export.finalize(raad_buf))
+assert(vim.fn.filereadable(raad_plan.dir .. '/' .. raad_plan.img_name) == 1, 'Raadspraatfoto ontbreekt')
 assert(table.concat(vim.fn.readfile(raad_path), '\n'):find('Correctie na <leader>kt%.?'), 'Raadspraatcorrectie ontbreekt')
 
 -- Kamper Kiek: uitsluitend gemeentenieuws, nooit de generieke lezersnieuwsmap.
@@ -177,11 +178,25 @@ local generic_buf = article('Titel uit bron', 'Tekst uit bron.')
 assert(krant.apply_template_by_name('Column Natuurvereniging', {}, generic_buf))
 local generic_plan = assert(layout_export.pending(generic_buf), 'generiek exportplan ontbreekt')
 assert(generic_plan.dir:match('_lezersnieuws$'), 'gewone template gaat niet naar lezersnieuws')
-assert(generic_plan.dir == desktop .. '/' .. week .. '_lezersnieuws', 'bestaande bureaubladmap kreeg geen voorrang')
+assert(generic_plan.dir == krant.config.brug .. '/' .. week .. '_lezersnieuws', 'bestaande Brug-map kreeg geen voorrang')
 local generic_text = table.concat(vim.api.nvim_buf_get_lines(generic_buf, 0, -1, false), '\n')
 assert(generic_text:find('\ne: B\n', 1, true), 'gewone column kreeg niet automatisch editie B')
 assert(generic_text:find('Column Natuurvereniging: Titel uit bron', 1, true), '{{title}} is niet automatisch ingevuld')
 assert(not generic_text:find('{{title}}', 1, true), 'historische titelplaceholder bleef staan')
+
+-- Rubriek zonder template: maak de ontbrekende weekmap op het bureaublad.
+krant.config.desktop = tmp .. '/LeegBureaublad'
+krant.config.brug = tmp .. '/LegeBrug'
+local readers_buf = article('Bericht van een lezer', 'De actuele tekst.')
+assert(krant.ensure_category_export(readers_buf, {
+  section = 'lezersnieuws', txt_name = '1.bericht_van_een_lezer.txt', label = 'Lezersnieuws',
+}))
+local readers_plan = assert(layout_export.pending(readers_buf), 'Lezersnieuwsplan ontbreekt')
+assert(readers_plan.dir == krant.config.desktop .. '/' .. week .. '_lezersnieuws')
+assert(vim.fn.isdirectory(readers_plan.dir) == 1, 'weekmap is niet aangemaakt')
+assert(vim.fn.filereadable(readers_plan.dir .. '/' .. readers_plan.txt_name) == 0, 'tekst is te vroeg geschreven')
+local readers_path = assert(layout_export.finalize(readers_buf))
+assert(table.concat(vim.fn.readfile(readers_path), '\n'):find('De actuele tekst.', 1, true))
 
 local explicit_buf = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_buf_set_lines(explicit_buf, 0, -1, false, {

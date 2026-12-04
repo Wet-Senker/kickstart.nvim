@@ -99,7 +99,8 @@ assert(
   reminders:find("nvim_create_user_command('RubriekPlanning'", 1, true),
   "RubriekPlanning-opdracht ontbreekt"
 )
-assert(documentation:find("Er wordt nog geen", 1, true), "uitgesteld exportmoment ontbreekt in de documentatie")
+assert(documentation:find("De nummering volgt na succesvolle publicatie", 1, true),
+  "uitgesteld exportmoment ontbreekt in de documentatie")
 assert(documentation:find("precies één", 1, true), "enkelvoudige vormgevingsexport ontbreekt in de documentatie")
 assert(documentation:find("!agendapagina", 1, true), "papieren agendapagina ontbreekt in de documentatie")
 assert(documentation:find("3–4", 1, true), "korte agendakoppen ontbreken in de documentatie")

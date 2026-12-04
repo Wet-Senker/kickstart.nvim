@@ -44,6 +44,7 @@ local function run_case(edit_stage)
   vim.system = function(command, _, done)
     assert(command[1]:match('pubble%-send$') and vim.tbl_contains(command, '--create'),
       'onverwachte AI/API/voorbereidingscall')
+    assert(vim.tbl_contains(command, '--layout-export-pending'), 'exportplan mist bij verzending')
     calls = calls + 1
     file = command[2]
     callback = done

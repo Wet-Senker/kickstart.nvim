@@ -51,7 +51,7 @@ for _, kind in ipairs({ 'raadspraat', 'ondernemen', 'stock', 'ordinary' }) do
       if kind ~= 'ordinary' then
         local plan = assert(layout.pending(buf))
         assert(plan.img_name:match(choice == 1 and '%.jpg$' or '%.png$'), 'verkeerde foto-extensie')
-        assert(vim.fn.readfile(plan.dir .. '/' .. plan.img_name)[1] == (choice == 1 and 'standard' or 'new'), 'verkeerde exportfoto')
+        assert(vim.fn.readfile(require('layout_export').preview_path(plan))[1] == (choice == 1 and 'standard' or 'new'), 'verkeerde exportfoto')
       end
       if kind == 'ondernemen' and choice == 2 then
         assert(not text:find('Oude fotograaf', 1, true), 'nieuwe foto erfde de standaardfotograaf')
@@ -74,7 +74,7 @@ dialog.confirm = function() selections = selections + 1; return 2 end
 krant.stock_rubriek_flow(stock, target, nil, function(ok) finished = ok end)
 assert(vim.wait(3000, function() return finished ~= nil end, 10) and finished)
 local plan = assert(layout.pending(target))
-assert(vim.fn.readfile(plan.dir .. '/' .. plan.img_name)[1] == 'second')
+assert(vim.fn.readfile(require('layout_export').preview_path(plan))[1] == 'second')
 assert(selections == 2 and vim.fn.filereadable(publication_photos .. '/a.jpg') == 1 and vim.fn.filereadable(publication_photos .. '/b.png') == 1)
 
 dialog.confirm = original_confirm

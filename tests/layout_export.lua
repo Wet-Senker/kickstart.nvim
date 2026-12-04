@@ -35,7 +35,9 @@ local plan, prepare_error = layout_export.prepare(buf, {
   label = 'Testrubriek',
 })
 assert(plan and not prepare_error, prepare_error or 'exportplan ontbreekt')
-assert(vim.fn.filereadable(layout_dir .. '/1.rubriekFOTO.jpg') == 1, 'vormgevingsfoto is niet voorbereid')
+local preview = layout_export.preview_path(plan)
+assert(vim.fn.filereadable(preview) == 1, 'vormgevingsfoto is niet voorbereid')
+assert(vim.fn.filereadable(layout_dir .. '/1.rubriekFOTO.jpg') == 0, 'fotobestand is te vroeg genummerd')
 assert(vim.fn.filereadable(layout_dir .. '/1.rubriekFOTO.txt') == 0, 'tekst is te vroeg geschreven')
 
 local valid, validation_error = layout_export.validate(buf)
@@ -51,6 +53,7 @@ valid, validation_error = layout_export.validate(buf)
 assert(valid and validation_error == nil, validation_error or 'ingevuld template bleef ongeldig')
 local path, finalize_error = layout_export.finalize(buf)
 assert(path == layout_dir .. '/1.rubriekFOTO.txt', finalize_error or 'onverwacht exportpad')
+assert(vim.fn.filereadable(layout_dir .. '/1.rubriekFOTO.jpg') == 1, 'voorbereide foto ontbreekt in de uitvoer')
 assert(layout_export.pending(buf) == nil, 'exportplan is na succes niet gewist')
 
 local exported = table.concat(vim.fn.readfile(path), '\n')
