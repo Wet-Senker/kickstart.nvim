@@ -83,7 +83,12 @@ local before_calls = #calls
 local result = start(buf, file, { 'B', 'SW', 'ST', 'K' }, {})
 wait(function() return #menus == 1 end)
 assert(not result.action and menus[1].items[1]:find('Gecontroleerd', 1, true))
-menus[1].done(menus[1].items[1])
+for index, name in ipairs({ 'De Brug', 'De Swollenaer', 'De Stadskoerier', 'Nieuwsbode de Kop' }) do
+  wait(function() return #menus == index end)
+  assert(not result.action and #calls == before_calls + 1)
+  assert(menus[index].options.prompt:find('Controle webpublicatie · ' .. name, 1, true))
+  menus[index].done(menus[index].items[1])
+end
 wait(function() return result.action ~= nil end)
 assert(result.action == 'ready' and result.transition and #calls == before_calls + 2)
 assert(encoded_dates(calls[#calls]) == '{}', 'bevestiging verloor de datummapping')
@@ -93,14 +98,14 @@ assert(editor:find('date_approval', 1, true) and editor:find('Interne redactieno
 assert(publication:find('date_approval', 1, true) and not publication:find('Interne redactienotitie', 1, true))
 local cached = start(buf, file, { 'B', 'SW', 'ST', 'K' }, {})
 wait(function() return cached.action ~= nil end)
-assert(cached.action == 'ready' and #menus == 1, 'geldig akkoord werd opnieuw gevraagd')
+assert(cached.action == 'ready' and #menus == 4, 'geldig akkoord werd opnieuw gevraagd')
 
 -- Een harde datumfout mag ook met direct plaatsen niet blind bevestigd worden.
 buf, file = source('De organisatie brengt op 1 januari 2000 een album uit.')
 result = start(buf, file, { 'SW' }, {})
-wait(function() return #menus == 2 end)
-assert(menus[2].items[1] == 'Publicatiedatum aanpassen')
-menus[2].done('Tekst zelf aanpassen')
+wait(function() return #menus == 5 end)
+assert(menus[5].items[1] == 'Publicatiedatum aanpassen')
+menus[5].done('Tekst zelf aanpassen')
 wait(function() return result.action ~= nil end)
 assert(result.action == 'edit')
 
@@ -126,6 +131,8 @@ assert(question.options.prompt:find('‘morgen’', 1, true))
 assert(not question.options.prompt:find('‘vandaag’', 1, true), 'figuurlijk woord toch als datum gevraagd')
 assert(question.items[1]:find('Gecontroleerd', 1, true))
 question.done(question.items[1])
+wait(function() return #menus == menu_count + 2 end)
+menus[#menus].done(menus[#menus].items[1])
 wait(function() return result.action ~= nil end)
 assert(result.action == 'ready')
 vim.system = native_system

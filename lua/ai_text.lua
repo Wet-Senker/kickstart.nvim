@@ -6701,6 +6701,41 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     _do_pubble_send(display_dates or {})
   end
 
+  local function choose_review_web_date(code, name, web_day, current, done)
+    workflow_system({ pubble_schedule, code, '--article', temp_file }, { text = true }, function(result)
+      notifications.schedule(function()
+        if not current() then done(nil); return end
+        local ok, data = pcall(vim.json.decode, result.stdout or '')
+        local info = result.code == 0 and ok and type(data) == 'table' and data[code] or nil
+        local counts = type(info) == 'table' and type(info.counts) == 'table' and info.counts or nil
+        local suggested = type(info) == 'table' and type(info.suggested) == 'string' and info.suggested or nil
+        local latest = type(info) == 'table' and type(info.latest_date) == 'string' and info.latest_date or nil
+        local newspaper_days = type(info) == 'table' and type(info.publication_dates) == 'table' and info.publication_dates or {}
+        local extra = { { value = 'direct', label = 'Direct plaatsen' } }
+        if embargo_publication_at then
+          table.insert(extra, 1, { value = embargo_publication_at,
+            label = 'Na embargo plaatsen · ' .. embargo_publication_at:gsub('T', ' ') })
+        end
+        require('date_picker').choose({
+          prompt = 'Webpublicatiedatum aanpassen · ' .. name,
+          source_buf = buf, suggested = suggested, extra_choices = extra,
+          format_day = function(day)
+            local count = counts and tostring(counts[day.date] or 0) or '?'
+            return day.date .. '  ' .. day.weekday .. '  (' .. count .. ')'
+              .. (vim.tbl_contains(newspaper_days, day.date) and ' 🗞' or '')
+              .. (latest and day.date > latest and '  (na adviesdatum)' or '')
+              .. (day.date == web_day and ' · huidige keuze' or '')
+          end,
+        }, function(value)
+          if value and value:match('^%d%d%d%d%-%d%d%-%d%d$') then
+            value = value .. ':' .. tostring(counts and counts[value] or 0)
+          end
+          done(value)
+        end)
+      end)
+    end, 'Publicatieplanning · Ophalen', buf)
+  end
+
   -- Bouw pubble-send-aanroep en voer hem uit (na eventuele planningsdialoog).
   _do_pubble_send = function(
     display_dates,
@@ -6709,7 +6744,11 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     dates_checked
   )
     if not dates_checked and (not resolved_publication or resolved_publication.text_date_check_required == true) then
-      require('publication_dates').review(buf, temp_file, resolved_editions, display_dates or {}, function(action, transition)
+      require('publication_dates').review(buf, temp_file, resolved_editions, display_dates or {}, function(action, transition, reviewed_dates)
+        if reviewed_dates and not vim.deep_equal(reviewed_dates, display_dates or {}) then
+          event_preparation_complete = false
+        end
+        display_dates = reviewed_dates or display_dates
         if action == 'ready' then
           if transition then M._advance_newspaper_decision(buf, transition.before) end
           staged_input_tick = require('buffer_revision').advance(staged_input_tick, transition)
@@ -6732,7 +6771,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         end
         discard_unpublished_temp()
         if action == 'dates' then notifications.schedule(function() M.pubble_send(buf) end) end
-      end)
+      end, choose_review_web_date)
       return
     end
     vim.b[buf].publication_in_progress = true

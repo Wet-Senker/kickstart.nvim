@@ -29,6 +29,7 @@ local function check()
   end)
 end
 local issue = { edition = 'B', message = 'Tekst spreekt over vandaag.' }
+local blocked_issue = vim.tbl_extend('force', issue, { requires_edit = true })
 check()
 assert(vim.b[buf].publication_date_review_pending)
 reply(1, { version = 1, ready = false, can_confirm = true, issues = { issue } })
@@ -43,12 +44,12 @@ assert(transitions[1] and require('buffer_revision').matches(buf, transitions[1]
 assert(table.concat(vim.fn.readfile(file), '\n'):find('date_approval', 1, true))
 
 check()
-reply(3, { version = 1, ready = false, can_confirm = false, issues = { issue } })
+reply(3, { version = 1, ready = false, can_confirm = false, issues = { blocked_issue } })
 assert(menus[2].items[1] == 'Publicatiedatum aanpassen', 'harde datumfout mag niet bevestigbaar zijn')
 menus[2].done('Tekst zelf aanpassen')
 assert(results[#results] == 'edit')
 check()
-reply(4, { version = 1, ready = false, can_confirm = false, issues = { issue } })
+reply(4, { version = 1, ready = false, can_confirm = false, issues = { blocked_issue } })
 menus[3].done('Publicatiedatum aanpassen')
 assert(results[#results] == 'dates')
 

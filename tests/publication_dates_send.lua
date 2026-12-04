@@ -25,7 +25,8 @@ vim.b[buf].publication_review_state = {
 }
 ai._mark_duplicate_check_done(buf)
 local native_system = vim.system
-local sends, reviews, menus = 0, 0, {}
+local sends, reviews, menus, schedule_reads = 0, 0, {}, 0
+local new_day = require('date_picker').days(0)[3].date
 local dialog = require('user_dialog')
 dialog.select = function(items, options, done)
   menus[#menus + 1] = { items = items, options = options, done = done }
@@ -35,10 +36,18 @@ vim.system = function(command, options, done)
     reviews = reviews + 1
     return native_system(command, options, done)
   end
+  if command[1]:match('pubble%-schedule$') then
+    assert(command[2] == 'SW', 'alleen de gewijzigde editie mag worden opgehaald')
+    schedule_reads = schedule_reads + 1
+    vim.schedule(function()
+      done { code = 0, stdout = vim.json.encode { SW = { counts = { [new_day] = 4 }, suggested = new_day } } }
+    end)
+    return {}
+  end
   assert(command[1]:match('pubble%-send$') and vim.tbl_contains(command, '--create'), 'onverwachte externe call')
   sends = sends + 1
-  assert(not vim.tbl_contains(command, '--display-dates'), 'directe plaatsing kreeg een gegokte datum')
   if sends == 1 then
+    assert(not vim.tbl_contains(command, '--display-dates'), 'directe plaatsing kreeg een gegokte datum')
     -- Zoals in het stakingsartikel: metadata/social kan de gedeelde kern pas
     -- later aanleiding geven tot een datumreview. De oorspronkelijke poging
     -- heeft dan nog geen CMS-write verricht en bewaart de voorbereide tekst.
@@ -51,6 +60,10 @@ vim.system = function(command, options, done)
     end)
   else
     assert(sends == 2, 'onnodige herhaalde verzending')
+    local index = vim.fn.index(command, '--display-dates')
+    assert(index >= 0, 'de gewijzigde webdatum ontbreekt')
+    assert(vim.deep_equal(vim.json.decode(command[index + 2]), { SW = new_day .. ':4' }),
+      'de nieuwe datum geldt uitsluitend voor de gewijzigde editie')
     local staged = table.concat(vim.fn.readfile(command[2]), '\n')
     assert(staged:find('date_approval', 1, true), 'datumwaarschuwing werd zonder akkoord gepasseerd')
     -- Stop aan de geteste verzendgrens: geen echte CMS-call/finalisatie.
@@ -66,10 +79,24 @@ assert(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'):find('V
 ai.pubble_send(buf)
 wait(function() return #menus == 1 end)
 assert(sends == 1 and reviews == 2, 'hervatten sloeg de inhoudelijke beoordeling over')
-assert(menus[1].items[1]:find('Gecontroleerd', 1, true))
 menus[1].done(menus[1].items[1])
+wait(function() return #menus == 2 end)
+assert(menus[2].options.prompt:find('De Swollenaer', 1, true))
+menus[2].done('Publicatiedatum aanpassen')
+wait(function() return #menus == 3 end)
+assert(menus[3].options.prompt:find('De Swollenaer', 1, true) and schedule_reads == 1)
+menus[3].done(menus[3].items[3])
+wait(function() return #menus == 4 end)
+assert(menus[4].options.prompt:find('De Swollenaer', 1, true), 'goedkeuring van De Brug is verloren')
+assert(menus[4].options.prompt:find(new_day, 1, true))
+for index = 4, 6 do
+  wait(function() return #menus == index end)
+  assert(menus[index].items[1]:find('Gecontroleerd', 1, true))
+  assert(sends == 1 and reviews == 3, 'verzending of akkoord begon vóór alle editievragen')
+  menus[index].done(menus[index].items[1])
+end
 wait(function() return sends == 2 end)
-assert(reviews == 3 and not vim.b[buf].publication_date_review_pending)
+assert(reviews == 4 and not vim.b[buf].publication_date_review_pending)
 assert(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'):find('date_approval', 1, true))
 vim.system = native_system
 print('publication dates send: OK')
