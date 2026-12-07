@@ -53,13 +53,15 @@ local function lelystad_lines(prefix)
 end
 
 local imported = vim.api.nvim_create_buf(false, true)
-vim.api.nvim_buf_set_lines(imported, 0, -1, false, overijssel_lines { 'e:', '',
+vim.api.nvim_buf_set_lines(imported, 0, -1, false, overijssel_lines { 'fotocode: f1f', 'e:', '',
   '=== LOG ===', '[09:09] Import opgeschoond (zonder AI).', '' })
 ai._edition_autodetect(imported, buffer_text(imported))
 assert(
   vim.wait(5000, function() return buffer_text(imported):find('e: B, SW, ST, K', 1, true) ~= nil end, 20),
   'provinciebrede bestemming werd bij import niet ingevuld'
 )
+assert(buffer_text(imported):find('fotocode: f1f\ne: B, SW, ST, K', 1, true) ~= nil,
+  'de fotocode moet boven de automatisch ingevulde editie blijven')
 assert(
   vim.wait(5000, function() return buffer_text(imported):find('OVERIJSSEL - Inwoners', 1, true) ~= nil end, 20),
   'provinciale dateline werd bij import niet toegevoegd'

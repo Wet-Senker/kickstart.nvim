@@ -502,7 +502,13 @@ local function with_default_edition(header, edition)
       -- plaatsnaamalternatief hoort daar niet als open keuze bij te blijven.
     else result[#result + 1] = line end
   end
-  if not filled then table.insert(result, 1, 'e: ' .. vim.trim(edition)) end
+  if not filled then
+    local index = 1
+    for position, line in ipairs(result) do
+      if line:lower():match('^%s*fotocode%s*:') then index = position + 1; break end
+    end
+    table.insert(result, index, 'e: ' .. vim.trim(edition))
+  end
   return result
 end
 

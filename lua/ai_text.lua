@@ -520,6 +520,7 @@ end
 local _control_keys = {
   p=true, r=true, e=true, b=true, c=true,
   prio=true, editie=true,
+  fotocode=true, fotobestanden=true,
   koppel=true, ontkoppel=true, suggestiereden=true, doublures=true,
   agenda=true, calendar=true, cal=true,
   facebook=true, facebook_tekst=true,
@@ -1917,6 +1918,7 @@ local function replace_edition_control_lines(buf, edition_lines)
   local new_controls = {}
   local duplicate_suffix
   for _, line in ipairs(controls) do
+    if line:lower():match('^%s*fotocode%s*:') then table.insert(new_controls, line) end
     if line:match('^%s*[eE]:') or line:lower():match('^%s*editie:') then
       duplicate_suffix = line:match('%f[%a]DOUBLURE%f[%A].*$') or duplicate_suffix
     end
@@ -1930,7 +1932,7 @@ local function replace_edition_control_lines(buf, edition_lines)
   for _, line in ipairs(controls) do
     local key = vim.trim(line):match("^([%a][%a%d_]*)%s*:")
     key = key and key:lower() or nil
-    if key ~= "e" and key ~= "editie" and key ~= "suggestiereden" then
+    if key ~= "e" and key ~= "editie" and key ~= "suggestiereden" and key ~= "fotocode" then
       table.insert(new_controls, line)
     end
   end
@@ -5183,6 +5185,26 @@ local function insert_import_control_line(buf, key, line)
 end
 M._insert_import_control_line = insert_import_control_line
 
+function M.add_photo_code(buf)
+  buf = buf or vim.api.nvim_get_current_buf()
+  local revision = require('buffer_revision').capture(buf)
+  local _, fields, _, _, has_boundary = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  if not has_boundary then return end
+  for _, field in ipairs(fields) do
+    if field:lower():match('^%s*fotocode%s*:') then return end
+  end
+  notifications.system({ texttools_commands.bin('photo-credit'), '--new-photo-code' }, { text = true }, function(result)
+    vim.schedule(function()
+      if not require('buffer_revision').matches(buf, revision) then return end
+      if result.code ~= 0 then
+        notify_workflow('Fotocode ophalen mislukt.', vim.log.levels.ERROR, { buf = buf })
+        return
+      end
+      insert_import_control_line(buf, 'fotocode', 'fotocode: ' .. vim.trim(result.stdout))
+    end)
+  end)
+end
+
 local function apply_import_embargo(buf, embargo)
   if type(embargo) ~= "table" or embargo.detected ~= true
       or type(embargo.control_line) ~= "string" then
@@ -7752,6 +7774,10 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         notify_workflow(msg)
       end
 
+      if type(resolved.photo) == 'table' and resolved.photo.source == 'dropzone' and #(resolved.photo.files or {}) > 0 then
+        notify_workflow('Inboxfoto’s bij dit artikel: ' .. table.concat(resolved.photo.files, ', '))
+      end
+
       local resolved_priority_message = priority_message(resolved)
       if resolved_priority_message then
         notify_workflow(
@@ -9994,6 +10020,7 @@ local help_categories = {
     prompt = "Foto of vormgeving:",
     items = {
       { label = "Bestaande Pubble-foto zoeken en kiezen (<leader>pf)", action = function() require('pubble_photos').open() end },
+      { label = "Fotocode toevoegen aan dit artikel", action = function() M.add_photo_code() end },
       { label = "Bijschrift invoeren (globaal, alle foto's)", insert = "Bijschrift: " },
       { label = "Fotograaf of fotocredit invoeren (globaal)", insert = "Foto: " },
       { label = "Bijschrift foto 1 (b1:)", insert = "b1: " },
