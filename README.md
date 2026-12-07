@@ -504,8 +504,12 @@ Python-kern voor export van documenten met deze controleregels.
 behoudende journalistieke AI-taalcorrectie. Geen samenvatting of vrije
 herschrijving; bestaande tijden, locaties en adressen blijven intact, ook in
 de body. Alleen ontbrekende praktische velden mogen worden aangevuld.
-De kern controleert concrete waarden/citaten en herkenbare locaties/adressen;
-premium wordt nooit ingekort tot `Zie hierboven.` Controleer de
+De kern controleert concrete waarden, citaten en herkenbare adressen.
+Als er een verschil is, staat de bewerkte beschrijving ter beoordeling in de
+tekst. Zoek met `/Nakijken` naar het blok onder de kop en controleer de
+gemarkeerde verschillen. Pas de tekst aan waar nodig en verwijder het hele
+blok met `V` en `d` als de tekst klopt. Pas daarna kan het punt mee naar Pubble.
+Controleer de
 zichtbare datum, titel, tijd, locatie en body (`hele dag` mag). Voor de
 printbody geldt geen technische lengtegrens; gewone tekst wordt wel compact
 geredigeerd. Gewone koppen worden zoveel mogelijk 3–4 woorden en zijn maximaal 5

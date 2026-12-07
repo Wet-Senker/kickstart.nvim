@@ -118,7 +118,10 @@ local function help_entry(buf)
     sections = {
       {
         heading = 'Nu doen',
-        lines = { 'Controleer per activiteit datum, titel, tijd, locatie en tekst.' },
+        lines = {
+          'Controleer per activiteit datum, titel, tijd, locatie en tekst.',
+          'Controleer met /Nakijken de gemarkeerde voorstellen in de tekst. Verwijder het hele blok als de tekst klopt.',
+        },
       },
       {
         heading = 'Andere hoofdopties',
@@ -321,8 +324,9 @@ function M.prepare(buf)
   local original = buffer_text(buf)
   local changedtick = vim.api.nvim_buf_get_changedtick(buf)
   local handle = progress(prepared and 'Agenda · Controleregels' or 'Agenda · Voorbereiden', buf)
+  local prepare_command = prepared and command 'review' or command('prepare', '--review-rejected')
   local process
-  process = notifications.system(command(prepared and 'review' or 'prepare'), { text = true, stdin = original }, function(result)
+  process = notifications.system(prepare_command, { text = true, stdin = original }, function(result)
     handle:finish(result)
     active_prepare[buf] = nil
     notifications.schedule(function()
