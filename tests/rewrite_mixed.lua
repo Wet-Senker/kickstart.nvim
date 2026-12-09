@@ -8,6 +8,7 @@ local dialog = require 'user_dialog'
 local original_system, original_select = vim.system, dialog.select
 local source = 'Bronkop\n\nIn IJsselmuiden en Dronten zijn energieprojecten.'
 local requested = {}
+local streamer_calls = 0
 local function wait(predicate) assert(vim.wait(5000, predicate, 10), 'gemengde flow bleef hangen') end
 local function text(buf) return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n') end
 local buf = vim.api.nvim_create_buf(false, true)
@@ -42,7 +43,11 @@ vim.system = function(command, opts, callback)
     return { kill = function() end }
   end
   if command[2] == 'tussenkopjes' then error('losse tussenkopjesaanvraag') end
-  if command[2] == 'streamer' then error('losse automatische streamer-aanvraag') end
+  if command[2] == 'streamer' then
+    streamer_calls = streamer_calls + 1
+    callback { code = 0, stdout = 'Een detail uit deze krantversie', stderr = '' }
+    return { kill = function() end }
+  end
   -- De echte lokale Python-resolver en het echte workspacecontract, geen HTTP.
   if not callback or command[2] == 'inspect' or vim.tbl_contains(command, '--resolve-editions')
       or command[2] == '-m' then return original_system(command, opts, callback) end
@@ -67,7 +72,8 @@ assert(#vim.api.nvim_tabpage_list_wins(0) == 1, 'reviewtab opent niet als één 
 local general = vim.b[entries.SW].edition_variant
 assert(table.concat(general.editions, ',') == 'SW,ST,Z,K')
 assert(general.name:find('De Swollenaer', 1, true))
-assert(not text(entries.SW):match('\n>%s'), 'review kreeg onverwacht een automatische streamer')
+assert(streamer_calls == 3, 'streamer draaide niet één keer per unieke kranttekst')
+assert(text(entries.SW):find('> Een detail uit deze krantversie', 1, true), 'gedeelde streamer ontbreekt')
 for _, code in ipairs { 'B', 'D', 'SW' } do
   local done = false
   review.sync(entries[code], true, function(ok) assert(ok); done = true end)

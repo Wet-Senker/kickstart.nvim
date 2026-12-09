@@ -110,8 +110,9 @@ local original_runner = ai._edition_variant_runner
 local original_structure = ai.tussenkopjes_streamer
 local requested = {}
 local seen_origin = {}
-ai.tussenkopjes_streamer = function()
-  error("krantversie startte onterecht automatische opmaak")
+ai.tussenkopjes_streamer = function(options)
+  assert(options.automatic == true and type(options.body) == "table")
+  options.done(true, options.body)
 end
 ai._edition_variant_runner = function(_, code, origin, done)
   table.insert(requested, code)

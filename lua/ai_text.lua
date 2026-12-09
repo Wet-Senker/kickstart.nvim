@@ -2953,6 +2953,19 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
   -- zo'n groep niet af: het is immers hetzelfde verhaal voor hetzelfde gebied.
   local results, errors = {}, {}
   local remaining = #tasks
+  local function format_variant(variant, done)
+    if not vim.api.nvim_buf_is_valid(buf)
+        or editorial_body_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) ~= vim.trim(source) then
+      done(variant)
+      return
+    end
+    M.tussenkopjes_streamer({
+      buf = buf, automatic = true, body = vim.split(variant, "\n", { plain = true }),
+      done = function(ok, formatted)
+        done(ok and formatted and table.concat(formatted, "\n") or variant)
+      end,
+    })
+  end
   local function apply_results(general_content)
     edition_review.create_rewrite_workspace(buf, source, codes, names, tasks, results,
       general_content, function(applied, _, fallback_task)
@@ -2971,7 +2984,7 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
             )
             return
           end
-          apply_results(general)
+          format_variant(general, apply_results)
         end, fallback_task)
       else
         notify_workflow(
@@ -3011,7 +3024,8 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
     variant_task.edit_mode = edit_mode
     M._edition_variant_runner(buf, code, origin, function(ok, variant, err, declined)
       if not ok then finish_variant(false, nil, err); return end
-      finish_variant(true, variant, nil, declined)
+      if declined then finish_variant(true, nil, nil, true); return end
+      format_variant(variant, function(formatted) finish_variant(true, formatted) end)
     end, variant_task)
   end
 end
@@ -3254,9 +3268,6 @@ local function post_full_article_rewrite(options)
     end
   end
 
-  -- Streamers zijn een bewuste handmatige redactiestap via <leader>at.
-  -- De definitieve herschrijfprompts leveren hun eigen tussenkopjes; hier
-  -- start daarom geen aanvullende opmaak- of streamer-AI meer.
   if options.after_start then options.after_start() end
 
   vim.b[buf].pubble_duplicate_gate_pending = true
@@ -3274,7 +3285,29 @@ local function post_full_article_rewrite(options)
         status = inherited and 'reused' or 'unavailable', reason = reason, request_mode = 'na_herschrijven',
       })
       check_duplicate_stage(buf, codes, "na_herschrijven", function(checked)
-        if not checked then return end
+        if not checked or not vim.api.nvim_buf_is_valid(buf) then return end
+        if options.format_article and edition_mode ~= "splitsen" then
+          local current = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+          if editorial_body_text(current) == vim.trim(rewritten_body_str) then
+            local review = duplicate_review_snapshot(buf, current)
+            M.tussenkopjes_streamer({
+              buf = buf, automatic = true,
+              done = function(formatted)
+                if not vim.api.nvim_buf_is_valid(buf) then return end
+                if formatted then
+                  local updated = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+                  rewritten_body_str = editorial_body_text(updated)
+                  rewritten_str = table.concat(updated, "\n")
+                  already_has_calendar_section = M._has_calendar_section(updated)
+                  inherit_duplicate_review(buf, review, codes, rewritten_body_str)
+                end
+                start_metadata_and_facebook_after_duplicate()
+                start_calendar_after_duplicate(codes)
+              end,
+            })
+            return
+          end
+        end
         start_metadata_and_facebook_after_duplicate()
         if edition_mode == "splitsen" then
           generate_edition_versions(
@@ -3495,6 +3528,7 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
         edit_mode = edit_mode,
         is_112_template = is_112_template ~= nil,
         duplicate_review = duplicate_review,
+        format_article = true,
       })
     end)
   end
@@ -9263,7 +9297,9 @@ local function scan_paragraphs(body)
       table.insert(paras, {
         s = start_i,
         e = i - 1,
-        heading = (i - 1 == start_i) and text:match("^%*%*.+%*%*$") ~= nil,
+        heading = i - 1 == start_i and (text:match("^%*%*.+%*%*$") ~= nil
+          or text:match("^__.+__$") ~= nil or text:match("^#+%s+%S") ~= nil),
+        streamer = text:match("^>") ~= nil or text:lower():match("^streamer%s*:") ~= nil,
       })
     end
   end
@@ -9272,27 +9308,28 @@ end
 
 -- Voeg tussenkopjes deterministisch in. `koppen` is een lijst {n=…, kop=…}
 -- (kop hoort direct bóven alinea n). Ongeldige posities worden overgeslagen:
--- boven kop/lead, direct na de intro (n=3) of boven de laatste alinea.
--- Invoegen van achter naar voren zodat de alinea-indexen geldig blijven.
+-- boven kop/lead, direct na de intro of naast een ander opmaakelement.
 local function insert_headings(body, koppen, paras, has_headline)
-  table.sort(koppen, function(a, b) return a.n > b.n end)
-  local out = {}
-  for i, l in ipairs(body) do out[i] = l end
   local first_allowed = has_headline and 4 or 3
   for _, k in ipairs(koppen) do
-    if k.n >= first_allowed and k.n <= #paras - 1 then
-      table.insert(out, paras[k.n].s, "")
-      table.insert(out, paras[k.n].s, "**" .. k.kop .. "**")
+    local paragraph = paras[k.n]
+    if k.n >= first_allowed and paragraph and not paragraph.heading and not paragraph.streamer
+        and not paras[k.n - 1].heading and not paras[k.n - 1].streamer then
+      local out = vim.deepcopy(body)
+      table.insert(out, paragraph.s, "")
+      table.insert(out, paragraph.s, "**" .. k.kop .. "**")
+      return out
     end
   end
-  return out
+  return body
 end
 
 -- Plaats een streamer deterministisch rond het inhoudelijke midden. De eerste
 -- bodyalinea is de kop; de tweede is de lead/eerste tekstalinea en telt mee,
 -- ook wanneer die vet staat. Losse vetregels verderop zijn tussenkoppen en
 -- tellen niet mee. De streamer komt nooit direct na die eerste tekstalinea,
--- nooit na de laatste tekstalinea en nooit direct naast een **tussenkop**.
+-- nooit direct naast een **tussenkop**. Als er geen plek in de body is,
+-- komt de streamer na de laatste tekstalinea.
 -- Web maakt er een quote-widget van, print een <<STREAMER>>-markering — beide
 -- op dezelfde plek.
 local function insert_streamer_midway(body, streamer_text, has_headline)
@@ -9306,7 +9343,7 @@ local function insert_streamer_midway(body, streamer_text, has_headline)
       table.insert(prose, i)
     end
   end
-  if #prose < 3 then return nil end  -- geen veilige grens rond het midden
+  if #prose == 0 then return nil end
 
   -- Kandidaatgrens = invoegen na een echte tekstalinea. Positie 1 (de lead)
   -- en de laatste positie vallen altijd af. Zoek vanaf het midden naar buiten.
@@ -9324,9 +9361,7 @@ local function insert_streamer_midway(body, streamer_text, has_headline)
     end
     if best then break end
   end
-  if not best then
-    return nil
-  end
+  best = best or prose[#prose]
 
   local out = {}
   for idx, l in ipairs(body) do
@@ -9393,48 +9428,64 @@ end
 -- kop behouden kan altijd.
 function M.tussenkopjes_streamer(options)
   options = options or {}
-  local completed = false
-  local function complete(ok)
-    if completed then return end
-    completed = true
-    if options.done then options.done(ok) end
-  end
   local automatic = options.automatic == true
   local buf = options.buf or vim.api.nvim_get_current_buf()
   local job_buf = options.job_buf or buf
+  local detached = options.body ~= nil
+  local lock_held = false
+  local completed = false
+  local function set_running(running)
+    if detached or not vim.api.nvim_buf_is_valid(buf) then return end
+    lock_held = running
+    vim.b[buf].article_structure_running = running
+  end
+  local function complete(ok, formatted_body)
+    if completed then return end
+    completed = true
+    if lock_held then set_running(false) end
+    if options.done then options.done(ok, formatted_body) end
+  end
   local function cancelled()
-    notifications.schedule(function()
-      if vim.api.nvim_buf_is_valid(buf) then vim.b[buf].article_structure_running = false end
-      complete(false)
-    end)
+    notifications.schedule(function() complete(false) end)
   end
   if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
-  if vim.b[buf].article_structure_running then complete(false); return end
-  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  local fm, ctrl, body, sections, has_boundary = split_article_parts(lines)
+  if not detached and vim.b[buf].article_structure_running then
+    if not automatic then
+      notify_workflow('De artikelopmaak loopt al. Gebruik <leader>at zodra die klaar is.', vim.log.levels.INFO)
+    end
+    complete(false)
+    return
+  end
+  local function read_body()
+    if detached then return options.body end
+    local _, _, current_body = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+    return current_body
+  end
+  local body = read_body()
   if not options.headline then
-    vim.b[buf].article_structure_running = true
+    set_running(true)
     inspect_article_headline(body, function(inspection)
       if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
-      vim.b[buf].article_structure_running = false
-      local _, _, current_body = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      if not inspection or not vim.deep_equal(current_body, body) then complete(false); return end
+      set_running(false)
+      if not inspection or not vim.deep_equal(read_body(), body) then complete(false); return end
       local next_options = vim.tbl_extend('force', {}, options, { headline = inspection, done = complete })
       M.tussenkopjes_streamer(next_options)
     end, job_buf)
     return
   end
   local headline = options.headline
-  if not headline then complete(true); return end
-  if automatic and not headline.automatic_structure then complete(true); return end
-  vim.b[buf].article_structure_running = true
+  local subheadings_allowed = headline.subheadings_allowed
+  local streamer_allowed = headline.streamer_allowed
+  -- Compatibiliteit met een oudere article-headline-installatie.
+  if subheadings_allowed == nil then subheadings_allowed = headline.automatic_structure == true end
+  if streamer_allowed == nil then streamer_allowed = headline.automatic_structure == true end
+  if automatic and not (subheadings_allowed or streamer_allowed) then complete(true, body); return end
+  set_running(true)
   local has_headline = headline.has_headline == true
-  local structure_allowed = headline.automatic_structure == true
+  local source_body = body
   local paras = scan_paragraphs(body)
 
-  -- De herschrijf-AI mag zelf al tussenkopjes hebben geleverd. Binnen het
-  -- artikelcontract is een losse vetregel na kop en lead een tussenkop; stuur
-  -- de body dan niet nogmaals naar dezelfde tussenkopjesprompt.
+  -- Bestaande tussenkoppen zijn redactionele keuzes.
   local has_subheadings = options.streamer_only == true
   local first_subheading = has_headline and 3 or 2
   for index = first_subheading, #paras do
@@ -9446,11 +9497,13 @@ function M.tussenkopjes_streamer(options)
 
   local existing_streamer = nil
   for _, l in ipairs(body) do
-    local s = l:match("^>%s*(.+)$")
-    if s then existing_streamer = vim.trim(s); break end
-    if vim.trim(l) == ">" then existing_streamer = ""; break end
+    local s = l:match("^%s*>%s*(.*)$")
+    if s == nil and l:lower():match("^%s*streamer%s*:") then s = l:match(":%s*(.*)$") end
+    if s ~= nil then existing_streamer = vim.trim(s); break end
   end
-  local has_streamer = existing_streamer ~= nil
+  local request_subheading = subheadings_allowed and not has_subheadings
+    and #paras >= (has_headline and 4 or 3)
+  local request_streamer = streamer_allowed and existing_streamer == nil
 
   local body_text = table.concat(body, "\n")
 
@@ -9467,22 +9520,19 @@ function M.tussenkopjes_streamer(options)
   local results = { koppen = nil, streamer = nil, kopopties = nil }
   -- Slots voor uitsluitend ontbrekende structuuronderdelen. In de handmatige
   -- route blijven kopopties beschikbaar, ook als de body al tussenkopjes heeft.
-  local pending = ((not structure_allowed or has_subheadings) and 0 or 1)
-    + ((not structure_allowed or has_streamer) and 0 or 1)
+  local pending = (request_subheading and 1 or 0)
+    + (request_streamer and 1 or 0)
     + (automatic and 0 or 1)
 
   if pending == 0 then
-    vim.b[buf].article_structure_running = false
-    complete(true)
+    complete(true, source_body)
     return
   end
 
   local function finish()
-    if pending > 0 then return end
+    if completed or pending > 0 then return end
     if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
-    vim.b[buf].article_structure_running = false
-    local _, _, current_body = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-    if not vim.deep_equal(current_body, body) then
+    if not vim.deep_equal(read_body(), source_body) then
       notify_workflow('Artikel gewijzigd tijdens opmaak; gebruik <leader>at om opnieuw op te maken.', vim.log.levels.WARN)
       complete(false)
       return
@@ -9494,25 +9544,21 @@ function M.tussenkopjes_streamer(options)
       local n, kop = l:match("^%s*%[?(%d+)%]?%s*[:%.%)]%s*(.+)$")
       if n and kop then
         kop = vim.trim(kop):gsub("^%*+", ""):gsub("%*+$", ""):gsub("%.$", "")
-        if kop ~= "" then table.insert(koppen, { n = tonumber(n), kop = kop }) end
+        if kop ~= "" and #vim.split(kop, "%s+") <= 4 then
+          table.insert(koppen, { n = tonumber(n), kop = kop })
+        end
       end
     end
 
-    local new_body = (not structure_allowed or has_subheadings)
-        and vim.deepcopy(body)
-        or insert_headings(body, koppen, paras, has_headline)
+    local new_body = #koppen == 0 and body or insert_headings(body, koppen, paras, has_headline)
     local headings_added = not vim.deep_equal(new_body, body)
-    if structure_allowed and not has_subheadings and #koppen == 0 then
-      notify_workflow(
-        "Geen tussenkopjes toegevoegd (artikel te kort of AI gaf niets terug).",
-        vim.log.levels.INFO
-      )
-    end
 
+    local streamer_added = false
     if results.streamer and results.streamer ~= "" then
       local with_streamer = insert_streamer_midway(new_body, results.streamer, has_headline)
       if with_streamer then
         new_body = with_streamer
+        streamer_added = true
       else
         notify_workflow(
           "Artikel te kort voor een mid-tekst streamer — overgeslagen.",
@@ -9523,35 +9569,26 @@ function M.tussenkopjes_streamer(options)
 
     local function write_body(final_body)
       if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
+      local headline_changed = not vim.deep_equal(final_body, new_body)
+      if not (headings_added or streamer_added or headline_changed) then
+        complete(true, source_body)
+        return
+      end
+      if detached then complete(true, final_body); return end
       local latest_fm, latest_ctrl, latest_body, latest_sections, latest_boundary =
         split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      if not vim.deep_equal(latest_body, body) then complete(false); return end
+      if not vim.deep_equal(latest_body, source_body) then complete(false); return end
       vim.api.nvim_buf_set_lines(
         buf, 0, -1, false,
         reassemble_article(latest_fm, latest_ctrl, final_body, latest_sections, latest_boundary)
       )
-      if not vim.deep_equal(final_body, body) then
-        local changes = {}
-        if headings_added then
-          table.insert(changes, 'tussenkopjes toegevoegd')
-        end
-        local before_streamers, after_streamers = 0, 0
-        for _, line in ipairs(body) do if line:match('^%s*>%s+') then before_streamers = before_streamers + 1 end end
-        for _, line in ipairs(final_body) do if line:match('^%s*>%s+') then after_streamers = after_streamers + 1 end end
-        if after_streamers > before_streamers then table.insert(changes, 'streamer toegevoegd') end
-        if not vim.deep_equal(final_body, new_body) then table.insert(changes, 'kop aangepast') end
-        if #changes > 0 then
-          notify_workflow('Tekstopmaak: ' .. table.concat(changes, '; ') .. '.', vim.log.levels.INFO,
-            { buf = buf, kind = 'success', inline = true, notice_key = 'text-structure', resolved = true })
-        end
-      end
-      if structure_allowed and has_streamer then
-        notify_workflow(
-          "Tussenkopjes toegevoegd; eigen > streamer blijft staan.",
-          vim.log.levels.INFO
-        )
-      end
-      complete(true)
+      local changes = {}
+      if headings_added then table.insert(changes, 'tussenkopjes toegevoegd') end
+      if streamer_added then table.insert(changes, 'streamer toegevoegd') end
+      if headline_changed then table.insert(changes, 'kop aangepast') end
+      notify_workflow('Tekstopmaak: ' .. table.concat(changes, '; ') .. '.', vim.log.levels.INFO,
+        { buf = buf, kind = 'success', inline = true, notice_key = 'text-structure', resolved = true })
+      complete(true, final_body)
     end
 
     -- Twee kopregels; nummering/bullets/vetmarkering van de AI wordt gestript.
@@ -9574,7 +9611,7 @@ function M.tussenkopjes_streamer(options)
     vim.ui.select(items, { prompt = "Kop kiezen:" }, function(choice)
       if choice and choice ~= keep_label then
         apply_selected_headline(new_body, choice, function(with_headline)
-          if with_headline then write_body(with_headline) else complete(false) end
+          write_body(with_headline or new_body)
         end, job_buf)
         return
       end
@@ -9585,7 +9622,7 @@ function M.tussenkopjes_streamer(options)
   -- De streamer gaat mee als context; de kop blijft zelfstandig het hoofdnieuws
   -- vertellen. Start zodra de streamertekst bekend is (eventueel leeg).
   local function launch_kopopties(streamer_text)
-    if automatic then return end
+    if automatic or completed then return end
     local input = "Kopstatus: " .. headline_status .. "\n"
     if streamer_text and streamer_text ~= "" then
       input = input .. "Streamer: " .. streamer_text .. "\n"
@@ -9614,11 +9651,11 @@ function M.tussenkopjes_streamer(options)
     )
   end
 
-  if has_streamer or not structure_allowed then
+  if not request_streamer then
     launch_kopopties(existing_streamer)
   end
 
-  if structure_allowed and not has_subheadings then
+  if request_subheading then
     ai_system(
       { aitext, "tussenkopjes" },
       { text = true, stdin = numbered_text },
@@ -9639,7 +9676,7 @@ function M.tussenkopjes_streamer(options)
     )
   end
 
-  if structure_allowed and not has_streamer then
+  if request_streamer then
     ai_system(
       { aitext, "streamer" },
       { text = true, stdin = body_text },
@@ -9652,7 +9689,7 @@ function M.tussenkopjes_streamer(options)
             end
           else
             notify_workflow(
-              "Streamer genereren mislukt — alleen tussenkopjes toegepast.",
+              "Streamer genereren mislukt.",
               vim.log.levels.WARN
             )
           end
@@ -9669,7 +9706,7 @@ function M.tussenkopjes_streamer(options)
 end
 
 require("user_dialog").keymap("n", "<leader>at", M.tussenkopjes_streamer, {
-  desc = "Vanaf 350 woorden tussenkopjes + streamer; altijd 2 kopopties",
+  desc = "2 kopopties, tussenkop vanaf 200 en streamer vanaf 306 woorden",
 })
 
 M._inspect_article_headline = inspect_article_headline

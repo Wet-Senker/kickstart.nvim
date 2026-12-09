@@ -96,14 +96,14 @@ pubble-batch > ~/Desktop/pubble-batch.log 2>&1 &
 
 | Leader | Actie |
 |---|---|
-| `<leader>ar` | **Herschrijven** — zonder onderscheidende plaats/provincie stil één algemene versie. Anders keuze tussen de voorgestelde gerichte varianten + algemene rest, één algemene versie of Annuleren. De gebiedsscan doet alleen een voorstel. Direct uit het origineel met tussenkopjes, daarna losse streamer; iedere krant krijgt een eigen reviewbuffer, ook als de artikeltekst gelijk is |
+| `<leader>ar` | **Herschrijven** — zonder onderscheidende plaats/provincie één algemene versie. Anders keuze tussen gerichte varianten en een algemene versie. De definitieve tekst krijgt achtergrondopmaak; elke unieke krantversie krijgt een eigen reviewbuffer |
 | *bij `<leader>ar`* | **Plaatsencontrole** — noemt de tekst plaatsen van kranten die niet gekozen zijn, dan vraagt hij eenmalig of die mee moeten. Alleen als de controle bij import niet gedraaid heeft (zelf geplakte tekst) of als er sindsdien een krant is bijgekomen. Een provincie alleen telt niet mee |
 | `<leader>ad` | **Doublurecontrole opnieuw** — draait de controle nog eens voor dit artikel, ook als je eerder "toch verzenden" koos. Wegdrukken met `q` laat hem vanzelf terugkomen; deze toets is voor de keer dat je hem al had goedgekeurd |
 | *automatisch bij import* | **Agenda-doublurecontrole** — vóór automatisch voorbereiden. `o` opent de geselecteerde versie, `m` bewaart geen doublure voor dit paar, `v` bereidt bewust toch voor, `n` gaat door met bewerken zonder agenda, `q` sluit de keuze en laat bewerken doorgaan zonder automatische agenda. Uit te zetten met `TEXTTOOLS_AGENDA_DOUBLURECHECK=0` |
 | `<leader>ao` | **Tekstcheck** — alleen taalfouten (spelling/grammatica); tekst blijft verder gelijk (twijfel → `## Suggesties`) |
 | `<leader>an` | **Opschonen + neutraliseren** — eerst zekere persbericht-/mailruis als volledige regels weg, daarna reclame/'u'-taal eruit + kop/lead publicatieklaar; rest zo dicht mogelijk bij origineel |
 | `<leader>ac` | Altijd een bewerkbaar kalenderwerkblok, ook na afwijzen/verwijderen en bij ontbrekende gegevens. Geen automatische doublurekeuze; wel controle vóór publicatie. Ontbrekende velden blijven leeg |
-| `<leader>at` | Altijd 2 kopopties; vanaf 350 woorden ook tussenkopjes en optionele streamer; gekozen kop wordt zo nodig vóór de lead ingevoegd |
+| `<leader>at` | Twee kopopties, tussenkop vanaf 200 woorden bij een tweede onderwerp en ontbrekende streamer vanaf 306 woorden |
 | `<leader>af` | Facebook-post genereren — toont bewerkbare `## Facebook` sectie. Zijn er krantversies, dan vraagt hij op de bron of hij er voor iedere versie een maakt, elk uit de afgeronde tekst van die versie; in een krantbuffer alleen voor die versie |
 | `<leader>al` | LinkedIn-post genereren — toont bewerkbare `## LinkedIn` sectie; in een krantreview alleen voor die krant |
 | `<leader>aV` | Overzicht van bron en afzonderlijke krantversiebuffers |

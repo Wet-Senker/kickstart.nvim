@@ -140,6 +140,50 @@ assert(vim.wait(1000, function() return not vim.b[buf].article_structure_running
 assert(selected_items and #selected_items == 3, 'kopkeuze voor kort artikel ontbrak')
 local short_result = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
 assert(not short_result:find('^>', 1), 'kort artikel kreeg toch een streamer')
+
+-- Bij precies 200 woorden kan de laatste alinea het tweede onderwerp zijn.
+calls, callbacks = {}, {}
+local two_topics = {
+  '=== ARTIKEL ===', '', 'Bestaande kop', '',
+  '**ZWOLLE - ' .. string.rep('inleiding ', 40) .. '**', '',
+  string.rep('parkeren ', 80), '',
+  string.rep('bereikbaarheid ', 80),
+}
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, two_topics)
+ai.tussenkopjes_streamer({ automatic = true, buf = buf })
+assert(vim.wait(1000, function() return #calls == 1 end))
+assert(calls[1] == 'tussenkopjes')
+callbacks.tussenkopjes({ code = 0, stdout = '4: Bereikbaarheid' })
+assert(vim.wait(1000, function() return not vim.b[buf].article_structure_running end))
+result = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+assert(result:find('**Bereikbaarheid**\n\nbereikbaarheid', 1, true))
+assert(not result:find('\n> ', 1, true))
+
+-- De handmatige route hergebruikt de opmaak, behoudt het kopje en past de
+-- gekozen titel toe. Een volgende run vraagt alleen nog om kopopties.
+calls, callbacks = {}, {}
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, with_heading)
+vim.ui.select = function(items, _, callback) callback(items[1]) end
+ai.tussenkopjes_streamer()
+assert(vim.wait(1000, function() return #calls == 1 end))
+assert(calls[1] == 'streamer')
+callbacks.streamer({ code = 0, stdout = 'Een detail uit de herschrijving' })
+assert(vim.wait(1000, function() return #calls == 2 end))
+assert(calls[2] == 'kopopties')
+callbacks.kopopties({ code = 0, stdout = 'Aangescherpte titel\nTweede nieuwe kop' })
+assert(vim.wait(1000, function() return not vim.b[buf].article_structure_running end))
+result = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+assert(result:find('Aangescherpte titel', 1, true) and not result:find('Een korte kop', 1, true))
+assert(result:find('**Bestaand onderwerp**', 1, true))
+assert(result:find('> Een detail uit de herschrijving', 1, true))
+calls, callbacks = {}, {}
+vim.ui.select = function(items, _, callback) callback(items[#items]) end
+ai.tussenkopjes_streamer()
+assert(vim.wait(1000, function() return #calls == 1 end))
+assert(calls[1] == 'kopopties')
+callbacks.kopopties({ code = 0, stdout = 'Opnieuw een titel\nNog een titel' })
+assert(vim.wait(1000, function() return not vim.b[buf].article_structure_running end))
+assert(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n') == result)
 vim.ui.select = original_select
 vim.system = original_system
 print 'automatic structure: OK'
