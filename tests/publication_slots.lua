@@ -58,15 +58,17 @@ vim.system = function(cmd, _, done)
   vim.schedule(function() done { code = 0, stdout = vim.json.encode(response), stderr = '' } end)
   return {}
 end
-local function start(editions, schedule)
+local function start(editions, schedule, rubric)
   codes, data, sends, menu, schedule_reads = editions, schedule, {}, nil, 0
   buf = vim.api.nvim_create_buf(true, false)
   vim.api.nvim_set_current_buf(buf)
   vim.api.nvim_buf_set_name(buf, root .. '/werk/artikel-' .. buf .. '.md')
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+  local lines = {
     'e: ' .. table.concat(codes, ', '), 'krant: nee', 'agenda: nee', '', '=== ARTIKEL ===', '',
     'Binnenstad', '', 'REGIO - Een regionaal nieuwsbericht.',
-  })
+  }
+  if rubric then table.insert(lines, 2, 'r: ' .. rubric) end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   ai._mark_duplicate_check_done(buf)
   ai.pubble_send(buf, true, true)
   wait(function() return menu ~= nil end)
@@ -80,10 +82,16 @@ local function check(dates, gaps)
 end
 local hour = info(60, '14:15', '16:30')
 local half = info(30, '19:30', '20:30')
-start({ 'B' }, { B = hour })
-assert(menu.items[1]:find('Aanbevolen'))
-select_item('vandaag 14:15')
-check({ B = moment('14:15') }, { B = 60 })
+local rubric_advice = vim.tbl_extend('force', hour, { earliest_date = hour.suggested })
+for _, rubric in ipairs({ 'Ondernemen', 'Gemeentenieuws', 'Lezersnieuws' }) do
+  start({ 'B' }, { B = rubric_advice }, rubric)
+  assert(menu.items[1]:find('Aanbevolen'))
+  select_item('vandaag 14:15')
+  check({ B = moment('14:15') }, { B = 60 })
+end
+start({ 'B' }, { B = rubric_advice }, 'Ondernemen')
+select_item('Aanbevolen')
+check({ B = rubric_advice.suggested .. ':0' })
 
 start({ 'B' }, { B = half })
 select_item('halfuurplekken')
