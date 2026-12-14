@@ -8,6 +8,9 @@ local native_review = dates.review
 local codes, current, response, transferred, menu, schedule_options
 local resolves, schedules, scans = 0, 0, 0
 local review_case
+local slot_case, sent, confirms
+local first_slot = '2026-12-14T14:15:00+01:00'
+local half_hour_slots = { '2026-12-14T17:30:00+01:00', '2026-12-14T18:00:00+01:00' }
 require('article_activity').setup { preferences = vim.fn.tempname() .. '/activity.json' }
 require('editions')._set {
   { code = 'B', name = 'De Brug' }, { code = 'SW', name = 'De Swollenaer' },
@@ -31,6 +34,17 @@ vim.system = function(command, options, done)
       'planning krijgt niet het artikelbrede logspoor')
     assert(options.env.TEXTTOOLS_RUN_SOURCE:find('planning%-isolation'), 'bronpad ontbreekt')
     result = response
+  elseif command[1]:match('pubble%-send$') and vim.tbl_contains(command, '--create') then
+    assert(slot_case == 'half_hour' and not sent, 'onverwachte verzending')
+    local function value(flag)
+      local index = vim.fn.index(command, flag)
+      assert(index >= 0, flag .. ' ontbreekt')
+      return vim.json.decode(command[index + 2])
+    end
+    sent = { dates = value('--display-dates'), gaps = value('--today-gaps') }
+    result = { code = 1, stderr = '', stdout = 'PUBBLE_RESULT_JSON: ' .. vim.json.encode {
+      mode = 'failed', phases = { { name = 'planning', status = 'failed', detail = 'Plek bezet.' } },
+    } }
   else
     error('Onverwacht extern werk: ' .. table.concat(command, ' '))
   end
@@ -41,12 +55,33 @@ end
 dates.review = function(buf, _, editions, display_dates, done)
   assert(buf == current and vim.deep_equal(editions, codes))
   transferred = display_dates
-  done('cancel') -- Stop vóór iedere externe write.
+  if slot_case == 'half_hour' then
+    done(vim.b[buf].publication_review_state and 'ready' or 'edit')
+  else
+    done('cancel')
+  end
 end
 
 vim.ui.select = function(items, options, done)
+  if slot_case and items[1] == half_hour_slots[1] then
+    assert(options.format_item(items[2]) == '18:00')
+    done(items[2], 2)
+    return
+  elseif slot_case and items[1] == 'Tijdstippen accepteren' then
+    confirms = confirms + 1
+    assert(options.prompt:find('B 14:15', 1, true) and options.prompt:find('SW 18:00', 1, true))
+    done(items[1], 1)
+    return
+  end
   menu = { items = items, options = options }
-  if response.code == 0 then
+  if slot_case then
+    assert(items[1]:find('Aanbevolen', 1, true) and items[1]:find('28-10', 1, true))
+    local label = #codes == 1 and 'Eerstvolgende vrije plek — vandaag 14:15 uur'
+      or 'Eerstvolgende vrije plekken — vandaag'
+    assert(items[2] == label, vim.inspect(items))
+    local decision = slot_case == 'advice' and 1 or 2
+    done(items[decision], decision)
+  elseif response.code == 0 then
     assert(items[1]:find('Aanbevolen', 1, true), 'adviesmenu ontbreekt')
     done(items[1], 1)
   else
@@ -85,8 +120,9 @@ require('duplicate_review').apply = function(buf, _, _, done)
   done(true, { before = before, after = revision.capture(buf), review_current = true })
 end
 
-local function run(selected, failure, duplicate_case)
+local function run(selected, failure, duplicate_case, slot_selection)
   codes, transferred, menu, schedule_options = selected, nil, nil, nil
+  slot_case, sent, confirms = slot_selection, nil, 0
   current = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_set_current_buf(current)
   vim.api.nvim_buf_set_name(current, vim.fn.tempname() .. '-planning-isolation.md')
@@ -102,6 +138,12 @@ local function run(selected, failure, duplicate_case)
       -- Ook op een gemarkeerde krantendag moet de bezetting naar Python; de
       -- client mag die niet meer vervangen door de oude marker `:krant`.
       publication_dates = code == 'SW' and { today } or {} }
+    if slot_case then
+      data[code].earliest_date = '2099-10-28'
+      data[code].suggested = '2099-10-28'
+      data[code].today_slots = code == 'SW' and { gap_minutes = 30, times = half_hour_slots }
+        or { gap_minutes = 60, times = { first_slot } }
+    end
   end
   response = failure and { code = 1, stdout = '', stderr = 'Onvolledige telling.' }
     or { code = 0, stdout = vim.json.encode(data), stderr = '' }
@@ -123,6 +165,25 @@ local function run(selected, failure, duplicate_case)
   assert(scans == before_scans + (duplicate_case and 1 or 0))
   if not failure then
     assert(vim.wait(3000, function() return transferred ~= nil end, 5), 'datums niet overgedragen')
+    if slot_case == 'advice' then
+      assert(vim.deep_equal(transferred, { B = '2099-10-28:0' }))
+      return
+    elseif slot_case == 'today' then
+      assert(vim.deep_equal(transferred, { B = first_slot }))
+      return
+    elseif slot_case == 'half_hour' then
+      local state = vim.b[current].publication_review_state
+      assert(confirms == 1 and vim.deep_equal(state.display_dates, { B = first_slot, SW = half_hour_slots[2] }))
+      assert(vim.deep_equal(state.today_gaps, { B = 60, SW = 30 }))
+      state.skip_newspaper_editions = codes
+      vim.b[current].publication_review_state = state
+      ai._mark_duplicate_check_done(current)
+      ai.pubble_send(current)
+      assert(vim.wait(3000, function() return sent and not vim.b[current].publication_in_progress end, 5))
+      assert(vim.deep_equal(sent.dates, state.display_dates) and vim.deep_equal(sent.gaps, state.today_gaps))
+      assert(vim.b[current].publication_review_state == nil, 'bezette plek bleef bewaard voor de volgende poging')
+      return
+    end
     assert(transferred.SW == today .. ':4', 'SW kreeg een andere datum/bezetting door meerdere kranten')
     for _, code in ipairs(codes) do
       if code ~= 'SW' then assert(transferred[code] == '2099-10-28:0') end
@@ -140,5 +201,8 @@ run({ 'B', 'SW' }, false, 'clear')
 run({ 'B', 'SW' }, false, 'different')
 run({ 'B', 'SW' }, false, 'edited')
 run({ 'B', 'SW' }, false, 'cancel')
+run({ 'B' }, false, nil, 'advice')
+run({ 'B' }, false, nil, 'today')
+run({ 'B', 'SW' }, false, nil, 'half_hour')
 dates.review = native_review
 print('publication planning isolation: OK')
