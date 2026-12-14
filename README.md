@@ -129,7 +129,7 @@ Clipboard → pastevim() → `Pubble Inbox/werk` → cleantext → `=== ARTIKEL 
 <leader>ac    Kalendermetadata + ## Kalender sectie
 <leader>ao    Tekstcheck: spelling/grammatica + ## Suggesties
 <leader>an    Behoudend publicatieklaar: neutrale tekst, praktische info als proza
-<leader>at    2 kopopties; vanaf 350 woorden ook tussenkopjes + streamer
+<leader>at    2 kopopties, tussenkop vanaf 200 en streamer vanaf 306 woorden
 <leader>af    Facebook-post genereren → ## Facebook sectie
 <leader>al    LinkedIn-post genereren → ## LinkedIn sectie
 <leader>aV    Krantversies en reviewstatus openen
@@ -253,7 +253,7 @@ Details: [schrijfprofielen](/Users/nickdevries/workspace/texttools/docs/schrijfp
 | *onderdeel van `<leader>ar`* | **Plaatsencontrole.** Wijzen plaatsen in de tekst naar kranten die nog niet gekozen zijn, dan volgt eenmalig de vraag of die mee moeten. Die vraag komt alleen wanneer de controle bij import niet heeft plaatsgevonden — een zelf getypte of geplakte buffer komt niet langs de importroute — of wanneer de tekst sindsdien naar andere kranten is gaan wijzen. Een provincie is context en levert geen voorstel op. |
 | `<leader>ao` | Tekstcheck: objectieve correcties en twijfelgevallen onder `## Suggesties`. |
 | `<leader>an` | Behoudend publicatieklaar maken: bronruis verwijderen, kop/lead zo nodig herstellen, schrijverssubjectiviteit en ik-/wij-/u-taal buiten citaten neutraliseren en praktische lijstjes omzetten in lopende tekst. Goede bodytekst blijft staan. Daarna dezelfde nacontrole als bij `<leader>ar`. |
-| `<leader>at` | Altijd twee kopopties; vanaf 350 artikelwoorden ook tussenkopjes en een streamer (als er nog geen eigen `>` staat). Een gekozen kop vervangt alleen een bestaande korte kop; bij een dateline, auteursregel of eerste alinea van meer dan tien woorden wordt zij vóór de lead ingevoegd. |
+| `<leader>at` | Twee kopopties en dezelfde opmaak als na de reguliere herschrijving. Vanaf 200 woorden een tussenkop bij een tweede onderwerp, vanaf 306 woorden een ontbrekende streamer. Een gekozen optie vervangt een herkende kop of wordt vóór de lead ingevoegd. |
 | `<leader>af` | Facebook-post genereren → bewerkbare `## Facebook` sectie. Zijn er krantversies, dan hoort de tekst bij de versie en niet bij de bron: die blijft het onherschreven importbericht. Op de bron vraagt Neovim of hij voor iedere unieke versie een eigen tekst maakt, elk uit het afgeronde artikel daarvan; in een krantbuffer maakt hij alleen die ene. Een gedeelde buffer krijgt geen enkele krant als sitecontext mee. Bij 112-detectie: zakelijke prompt (één feitelijke zin). |
 | `<leader>al` | LinkedIn-post genereren → bewerkbare `## LinkedIn` sectie. In een krantreview geldt de tekst alleen voor die krant. |
 | `<leader>aV` / `:Krantversies` | Overzicht van de gedeelde bron en alle afzonderlijke krantversiebuffers openen. |
@@ -504,8 +504,12 @@ Python-kern voor export van documenten met deze controleregels.
 behoudende journalistieke AI-taalcorrectie. Geen samenvatting of vrije
 herschrijving; bestaande tijden, locaties en adressen blijven intact, ook in
 de body. Alleen ontbrekende praktische velden mogen worden aangevuld.
-De kern controleert concrete waarden/citaten en herkenbare locaties/adressen;
-premium wordt nooit ingekort tot `Zie hierboven.` Controleer de
+De kern controleert concrete waarden, citaten en herkenbare adressen.
+Als er een verschil is, staat de bewerkte beschrijving ter beoordeling in de
+tekst. Zoek met `/Nakijken` naar het blok onder de kop en controleer de
+gemarkeerde verschillen. Pas de tekst aan waar nodig en verwijder het hele
+blok met `V` en `d` als de tekst klopt. Pas daarna kan het punt mee naar Pubble.
+Controleer de
 zichtbare datum, titel, tijd, locatie en body (`hele dag` mag). Voor de
 printbody geldt geen technische lengtegrens; gewone tekst wordt wel compact
 geredigeerd. Gewone koppen worden zoveel mogelijk 3–4 woorden en zijn maximaal 5
@@ -750,6 +754,21 @@ aparte keuze. Geldige bestaande krantvarianten werken ook na opnieuw openen.
 
 **112-detectie** — scoort tekst op signaalwoorden (politie, brandweer, ambulance, incident, etc.). De combinatie van minimaal één hulpdienst en één concreet incident krijgt één extra punt. Bij score ≥ 6 verschijnt een bevestigingsvraag. Bij "Ja": 112-template toegepast, `rubriek: 112` en `prio: 2` bovenaan gezet. Bij "Nee" blijft die keuze voor de huidige buffer staan en mag detectie na `<leader>ar` het template niet alsnog toepassen. De kop gebruikt via `pubble-places` de eerste bekende plaats uit de centrale verspreidingsgebiedentabel; zonder treffer wordt het `112:`.
 
+**Vandaag een vrije plek kiezen** — bij `<leader>aw` toont **Eerstvolgende
+vrije plek** het tijdstip vóór je kiest. De planner houdt minstens een uur
+afstand tot het vorige én het volgende bericht op die site. Past dat vandaag
+nergens, open dan **Bekijk halfuurplekken** en selecteer zelf een tijd.
+Bij meerdere kranten kun je per krant de tijd wijzigen en daarna
+**Tijdstippen accepteren** kiezen. Via **Datum aanpassen** kun je ook voor
+één site een andere vrije tijd kiezen. Geeft een site geen vrije plek meer,
+kies dan een andere datum.
+
+De planner zoekt vanaf 06.00 uur (op krantendagen 12.00 uur) tot 21.00 uur
+exclusief en minstens vijf minuten vooruit, ook na zeven berichten.
+Texttools controleert de gekozen plaatsen opnieuw voor verzending. Bij een
+verlopen of bezette plek kies je opnieuw via `<leader>aw`. Na verzending
+zie je per krant het geplande tijdstip.
+
 **Krantprioriteit vóór verzending** — `<leader>aw` toont in het
 publicatieplanningsmenu de automatisch gekozen prioriteit en de reden. De
 deterministische volgorde is: handmatige `prio:` wint; 112 krijgt 2;
@@ -821,8 +840,10 @@ eventuele `facebook: x` en 112 opnieuw volgens dezelfde regels
 beoordeeld. 112 vraagt alleen opnieuw om bevestiging als bij import nog geen
 keuze is gemaakt. Deelacties zoals tekstcheck, een geselecteerde passage,
 streamer, socialtekst of chatantwoord starten deze volledige nacontrole niet.
-Een ontbrekende streamer wordt nooit automatisch gemaakt; gebruik daarvoor
-bewust `<leader>at`.
+Na `<leader>ar` draait opmaak op de achtergrond voor de definitieve tekst
+en voor iedere unieke krantversie. Bestaande tussenkoppen en streamers
+blijven staan. Met `<leader>at` kun je dezelfde opmaak handmatig uitvoeren
+en uit twee herschreven kopopties kiezen.
 
 Je kunt ook eerst herschrijven en daarna de `e:`-regel aanpassen of een editie
 toevoegen. `<leader>aw` beoordeelt de actuele bestemmingen. Bij een voorbereid
@@ -1049,23 +1070,28 @@ aanbevolen beginselectie blijven bewust genummerd.
 
 Alle vormgevingsrubrieken gebruiken dezelfde tweestapsflow:
 
-De weekmap wordt eerst op `~/Desktop` gezocht, daarna onder
-`~/Documents/1.Brugmedia/Brug`. Hetzelfde berekende weeknummer geldt voor beide
+De weekmap wordt eerst onder `~/Documents/1.Brugmedia/Brug` gezocht, daarna op
+`~/Desktop`. Hetzelfde berekende weeknummer geldt voor beide
 locaties. Ontbreekt de map op beide plekken, dan wordt zij op het bureaublad
 aangemaakt. Dit geldt voor `WW_gemeentenieuws`, `WW_lezersnieuws` en
 `WW_ondernemen_in_kampen`; de bestaande naam `WW Gemeentenieuws` wordt ook
 herkend. De gekozen map blijft voor foto en definitieve tekst dezelfde.
-De tweede zoeklocatie is instelbaar met `TEXTTOOLS_BRUG_EXPORT_ROOT`.
+De Brug-map is instelbaar met `TEXTTOOLS_BRUG_EXPORT_ROOT`.
 
-Ook zonder template maakt de websiterubriek Ondernemen in Kampen bij
-`<leader>aw` een exportplan voor deze weekmap. `r: ondernemen` of een uniek
-fragment zoals `r: nem` boven de artikelgrens is voldoende. Tekst en gekoppelde
-foto's worden na succesvolle publicatie geëxporteerd met een eigen
-artikelbestandsnaam. Een bestaand template-exportplan blijft behouden.
+Ook zonder template maakt `<leader>aw` een exportplan voor Lezersnieuws,
+Gemeentenieuws en Ondernemen in Kampen. Vul boven de artikelgrens bijvoorbeeld
+`r: lezer`, `r: Lezersnws`, `r: gemeentepagina` of `r: OIK` in. Een uniek
+fragment zoals `r: nem` werkt ook. Tekst en gekoppelde foto's worden na
+succesvolle publicatie geëxporteerd met een eigen artikelbestandsnaam. Een
+bestaand template-exportplan houdt zijn bestemming.
+Voor alle drie de exportmappen begint de interne werktitel per editie met
+`z - `, ook bij een exportplan uit een template of herstelbestand.
+De nummering volgt na succesvolle publicatie. Templateartikelen staan vooraan
+en andere artikelen schuiven op. De tekst en foto's schuiven samen.
 
-1. Automatische zekere herkenning of `<leader>kt` vult het template in, kopieert de gekozen foto naar Pubble
-   Inbox en de juiste weekmap, en registreert het exportdoel. Er wordt nog geen
-   `.txt`-bestand gemaakt.
+1. Automatische zekere herkenning of `<leader>kt` vult het template in en
+   registreert het exportdoel. Een gekozen lokale foto gaat naar Pubble Inbox
+   en wordt klaargezet in een verborgen submap van de weekmap.
 2. Na controle publiceert `<leader>aw` de actuele buffer en schrijft bij succes
    precies één definitieve vormgevingstekst. Raadspraat en Kamper Kiek gaan
    alleen naar `gemeentenieuws`, Ondernemen naar `ondernemen_in_kampen` en

@@ -97,8 +97,15 @@ assert(vim.b[raw].agenda_page_capacity.items == 2)
 local prepare_buf = source(vim.api.nvim_buf_get_lines(raw, 0, -1, false))
 vim.system = function(cmd, options, done)
   if cmd[4] == 'measure' then return native_system(cmd, options, done) end
+  if cmd[4] == 'review' then return native_system(cmd, options, done) end
+  if cmd[4] == 'validate' then return native_system(cmd, options, done) end
   assert(cmd[4] == 'prepare', 'Voorbereiding startte onverwachte actie')
-  done { code = 0, stdout = table.concat(prepared(36), '\n') }
+  assert(cmd[5] == '--review-rejected', 'Voorbereiding vraagt niet om afgewezen voorstellen bij hun item')
+  local reviewed = prepared(36)
+  reviewed[3] = '  version: 2'
+  table.insert(reviewed, 12, 'Controle: ⚠ Nakijken (voorstel) | Bron − 16:30 uur')
+  table.insert(reviewed, 13, 'Controle: ⚠ Nakijken (voorstel) | Voorstel + 16:00 uur')
+  vim.schedule(function() done { code = 0, stdout = table.concat(reviewed, '\n') } end)
   return { is_closing = function() return false end }
 end
 agenda.prepare(prepare_buf)
@@ -108,6 +115,16 @@ assert(vim.wait(10000, function()
 end), 'Voorbereide tekst kreeg geen eigen automatische telling')
 assert(not activity.snapshot(prepare_buf).attention,
   'Een oude voorbereidingsinstructie verbergt de passende omvangmelding')
+agenda.prepare(prepare_buf)
+assert(vim.wait(10000, function()
+  local text = table.concat(vim.api.nvim_buf_get_lines(prepare_buf, 0, -1, false), '\n')
+  return text:find('# Agenda:', 1, true) and text:find('Voorstel + 16:00 uur', 1, true)
+end), 'Controleregels verversen verloor de afgewezen wijziging')
+agenda.validate(prepare_buf)
+assert(vim.wait(10000, function()
+  local result = vim.b[prepare_buf].agenda_page_validation
+  return result and not result.valid and vim.inspect(result.errors):find('Nakijken-blok', 1, true)
+end), 'Verzendcontrole liet een onbeoordeeld voorstel door')
 
 -- Sluiten tijdens het tellen mag geen advies in de huidige buffer plaatsen.
 local closed = source(prepared(60))

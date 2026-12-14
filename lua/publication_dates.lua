@@ -11,6 +11,7 @@ local failure_messages = {
   invalid_editions = 'De editie ontbreekt of is ongeldig.',
   date_review_failed = 'De artikel- of datumgegevens konden niet worden gecontroleerd.',
   confirmation_not_allowed = 'Pas eerst de aankondigingszin of de publicatiedatum aan.',
+  stale_plan = 'De tekst of publicatiedatums zijn sinds de bevestiging gewijzigd.',
   invalid_response = 'De controle gaf geen geldig antwoord.',
   invalid_approval = 'De controle gaf geen geldige bevestiging terug.',
   process_failed = 'Het controleproces is gestopt.',
@@ -18,11 +19,13 @@ local failure_messages = {
   process_start_failed = 'Het controleproces kon niet starten.',
 }
 
-function M.review(buf, file, editions, dates, done)
+function M.review(buf, file, editions, dates, done, choose_date)
   if not vim.api.nvim_buf_is_valid(buf) then return end
   local tick = vim.api.nvim_buf_get_changedtick(buf)
   local before = revisions.capture(buf)
   local transition
+  local confirmed = {}
+  dates = vim.deepcopy(dates)
   local request = {}
   requests[buf] = request
   vim.b[buf].publication_date_review_pending = true
@@ -47,7 +50,7 @@ function M.review(buf, file, editions, dates, done)
       exit_code = result and result.code,
       signal = result and result.signal,
     })
-    done(action, transition)
+    done(action, transition, dates)
   end
   local function fail(reason, result)
     notifications.notify('Datumcontrole mislukt: ' .. failure_messages[reason]
@@ -64,7 +67,14 @@ function M.review(buf, file, editions, dates, done)
     end
     local cmd = { commands.bin('python'), '-m', 'texttools.publication_dates_cli',
       '--editions', table.concat(editions, ','), '--display-dates', vim.json.encode(date_values), '--documents' }
-    if approve then table.insert(cmd, '--approve') else table.insert(cmd, '--resolve-context') end
+    if approve then
+      if type(approve) == 'string' then
+        vim.list_extend(cmd, { '--expected-plan-sha256', approve })
+      end
+      table.insert(cmd, '--approve')
+    else
+      table.insert(cmd, '--resolve-context')
+    end
     local opts = workflow.with_environment({ text = true, stdin = vim.json.encode(documents), timeout = 30000 }, trace)
     local started = pcall(notifications.system, cmd, opts,
       notifications.schedule_wrap(function(result)
@@ -121,34 +131,69 @@ function M.review(buf, file, editions, dates, done)
           notifications.workflow(message, vim.log.levels.INFO, { buf = buf, kind = 'success' })
           finish('ready')
         else
-          local prompt = { 'Controle van de webpublicatiedatum',
-            'Je eerdere krantkeuzes blijven bewaard. Deze vraag gaat over de tekst op de gekozen webdatum:' }
-          local groups, seen = {}, {}
-          for _, issue in ipairs(review.issues or {}) do
-            local key = tostring(issue.message) .. '\n' .. tostring(issue.excerpt or '')
-            local group = seen[key]
-            if not group then
-              group = { editions = {}, issue = issue }
-              seen[key] = group
-              groups[#groups + 1] = group
+          if type(review.issues) ~= 'table' or #review.issues == 0 then
+            fail('invalid_response', result); return
+          end
+          local by_edition = {}
+          for _, code in ipairs(editions) do by_edition[code] = {} end
+          for _, issue in ipairs(review.issues) do
+            if type(issue) ~= 'table' or not by_edition[issue.edition] then
+              fail('invalid_response', result); return
             end
-            group.editions[#group.editions + 1] = tostring(issue.edition)
+            table.insert(by_edition[issue.edition], issue)
           end
-          for _, group in ipairs(groups) do
-            prompt[#prompt + 1] = '[' .. table.concat(group.editions, ', ') .. '] ' .. tostring(group.issue.message)
-            if group.issue.excerpt then prompt[#prompt + 1] = '“' .. group.issue.excerpt .. '”' end
+          local pending = {}
+          for _, code in ipairs(editions) do
+            local issues = by_edition[code]
+            if #issues > 0 and not vim.deep_equal(confirmed[code], issues) then
+              table.insert(pending, code)
+            end
           end
-          local items = { 'Publicatiedatum aanpassen', 'Tekst zelf aanpassen', 'Annuleren' }
-          if review.can_confirm then table.insert(items, 1, 'Gecontroleerd: tekst klopt op de gekozen webdatum') end
-          require('user_dialog').select(items, {
-            prompt = table.concat(prompt, '\n'), native = true, source_buf = buf,
-          }, function(choice)
+          local function ask(index)
             if not current() then finish('cancel'); return end
-            if choice == items[1] and review.can_confirm then run(true)
-            elseif choice == 'Publicatiedatum aanpassen' then finish('dates')
-            elseif choice == 'Tekst zelf aanpassen' then finish('edit')
-            else finish('cancel') end
-          end)
+            local code = pending[index]
+            if not code then
+              if review.can_confirm then run(review.plan_sha256 or true)
+              else fail('invalid_response', result) end
+              return
+            end
+            local issues = by_edition[code]
+            local name = type(review.edition_names) == 'table' and review.edition_names[code] or code
+            local web_day = issues[1].web_date
+            local title = 'Controle webpublicatie · ' .. name
+            if type(web_day) == 'string' then title = title .. ' · ' .. web_day end
+            local prompt = { title, '' }
+            local can_confirm = true
+            for _, issue in ipairs(issues) do
+              if issue.requires_edit == true then can_confirm = false end
+              prompt[#prompt + 1] = tostring(issue.message)
+              if type(issue.excerpt) == 'string' then prompt[#prompt + 1] = '“' .. issue.excerpt .. '”' end
+            end
+            local confirm = 'Gecontroleerd: tekst klopt op de gekozen webdatum'
+            local items = { 'Publicatiedatum aanpassen', 'Tekst zelf aanpassen', 'Annuleren' }
+            if can_confirm then table.insert(items, 1, confirm) end
+            require('user_dialog').select(items, {
+              prompt = table.concat(prompt, '\n'), native = true, source_buf = buf,
+            }, function(choice)
+              if not current() then finish('cancel'); return end
+              if choice == confirm and can_confirm then
+                confirmed[code] = issues
+                ask(index + 1)
+              elseif choice == 'Publicatiedatum aanpassen' and choose_date then
+                choose_date(code, name, web_day, current, function(value)
+                  if not current() then finish('cancel'); return end
+                  if value == nil then ask(index); return end
+                  dates = dates or {}
+                  dates[code] = value
+                  confirmed[code] = nil
+                  run(false)
+                end)
+              elseif choice == 'Publicatiedatum aanpassen' then finish('dates')
+              elseif choice == 'Tekst zelf aanpassen' then finish('edit')
+              else finish('cancel') end
+            end)
+          end
+          ask(1)
         end
       end))
     if not started then

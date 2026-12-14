@@ -49,9 +49,11 @@ local finished
 layout.finalize_with_media(buf, tmp .. '/published.md', function(path, err) finished = { path, err } end)
 assert(command[3] == 'texttools.layout_media' and vim.tbl_contains(command, '--image-name'))
 assert(vim.tbl_contains(command, '2.kamperkiek.jpg'))
-callback { code = 0, stdout = '{}' }
+assert(vim.tbl_contains(command, '--template'))
+local numbered_path = plan.dir .. '/1.kamperkiekFOTO.txt'
+callback { code = 0, stdout = vim.json.encode({ text_path = numbered_path }) }
 assert(vim.wait(1000, function() return finished ~= nil end, 5))
-assert(finished[1] == plan.dir .. '/' .. plan.txt_name and not finished[2])
+assert(finished[1] == numbered_path and not finished[2])
 vim.system = original_system
 -- Multiple files do not block preparing the text either; publication resolves media.
 vim.fn.writefile({ 'andere foto' }, tmp .. '/inbox/Pubble-foto/another.jpg')

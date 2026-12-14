@@ -11,6 +11,9 @@ function M.valid_plan(plan)
   return type(plan) == 'table' and type(plan.dir) == 'string' and plan.dir:sub(1, 1) == '/'
     and filename(plan.txt_name) and plan.txt_name:match('%.txt$') ~= nil
     and (plan.img_name == nil or filename(plan.img_name))
+    and (plan.template == nil or type(plan.template) == 'boolean')
+    and (plan.bundle_id == nil or (type(plan.bundle_id) == 'string'
+      and #plan.bundle_id == 64 and plan.bundle_id:match('^[0-9a-f]+$') ~= nil))
 end
 
 local function plan_for(buf)
@@ -21,11 +24,29 @@ local function plan_for(buf)
   return plan
 end
 
+function M.preview_path(plan)
+  if not plan.img_name then return nil end
+  local directory = plan.bundle_id and plan.dir .. '/.layout-order/previews/' .. plan.bundle_id or plan.dir
+  return directory .. '/' .. plan.img_name
+end
+
 function M.prepare(buf, options)
   buf = buf or vim.api.nvim_get_current_buf()
   options = options or {}
   if type(options.dir) ~= 'string' or options.dir == '' then return nil, 'Vormgevingsmap ontbreekt.' end
   if type(options.txt_name) ~= 'string' or options.txt_name == '' then return nil, 'Naam van vormgevingstekst ontbreekt.' end
+
+  local plan = {
+    dir = options.dir,
+    txt_name = options.txt_name,
+    img_name = options.img_name,
+    label = options.label,
+    template = options.template,
+  }
+  if plan.txt_name:match('^%d+%.') then
+    plan.bundle_id = vim.fn.sha256(vim.fn.tempname())
+  end
+  if not M.valid_plan(plan) then return nil, 'Ongeldige naam voor de vormgevingsexport.' end
 
   if vim.fn.mkdir(options.dir, 'p') == 0 and vim.fn.isdirectory(options.dir) ~= 1 then
     return nil, 'Vormgevingsmap kon niet worden gemaakt: ' .. options.dir
@@ -34,7 +55,11 @@ function M.prepare(buf, options)
   if options.photo_src or (options.img_name and not options.defer_media) then
     if type(options.photo_src) ~= 'string' or options.photo_src == '' then return nil, 'Bronfoto ontbreekt.' end
     if type(options.img_name) ~= 'string' or options.img_name == '' then return nil, 'Naam van vormgevingsfoto ontbreekt.' end
-    local destination = options.dir .. '/' .. options.img_name
+    local destination = M.preview_path(plan)
+    local photo_dir = vim.fs.dirname(destination)
+    if vim.fn.mkdir(photo_dir, 'p') == 0 and vim.fn.isdirectory(photo_dir) ~= 1 then
+      return nil, 'Voorbereidingsmap voor de foto kon niet worden gemaakt.'
+    end
     local ok, error_message = vim.uv.fs_copyfile(options.photo_src, destination)
     if not ok then
       return nil, 'Foto kopiëren naar vormgeving mislukt: ' .. (error_message or destination)
@@ -45,12 +70,6 @@ function M.prepare(buf, options)
       and (type(options.img_name) ~= 'string' or vim.fn.fnamemodify(options.img_name, ':t') ~= options.img_name) then
     return nil, 'Ongeldige naam van de latere vormgevingsfoto.'
   end
-  local plan = {
-    dir = options.dir,
-    txt_name = options.txt_name,
-    img_name = options.img_name,
-    label = options.label,
-  }
   vim.b[buf].gn_export = plan
   return plan
 end
@@ -86,104 +105,46 @@ function M.validate(buf)
   return false, 'Vul eerst de templatevelden in: ' .. table.concat(placeholders, ', ')
 end
 
-local function export_content(buf)
-  local export_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-
-  local fm_caption, fm_credit
-  if export_lines[1] == '---' then
-    local in_media = false
-    for i = 2, #export_lines do
-      if export_lines[i] == '---' then break end
-      if export_lines[i]:match('^media:') then
-        in_media = true
-      elseif in_media and export_lines[i]:match('^%S') then
-        in_media = false
-      elseif in_media then
-        local value = export_lines[i]:match('^%s+caption:%s*"?(.-)"?%s*$')
-        if value and value ~= 'null' and value ~= '' then fm_caption = value end
-        value = export_lines[i]:match('^%s+credit:%s*"?(.-)"?%s*$')
-        if value and value ~= 'null' and value ~= '' then fm_credit = value end
-      end
-    end
+local function export_command(plan, article_path)
+  local command = {
+    require('texttools_commands').bin('python'), '-m', 'texttools.layout_media',
+    article_path, plan.dir, plan.txt_name,
+  }
+  if plan.img_name then vim.list_extend(command, { '--image-name', plan.img_name }) end
+  if plan.txt_name:match('^%d+%.') then
+    table.insert(command, '--numbered')
+    if plan.bundle_id then vim.list_extend(command, { '--bundle-id', plan.bundle_id }) end
+    if plan.template ~= nil then table.insert(command, plan.template and '--template' or '--no-template') end
   end
+  return command
+end
 
-  if export_lines[1] == '---' then
-    for i = 2, #export_lines do
-      if export_lines[i] == '---' then
-        local stripped = {}
-        for j = i + 1, #export_lines do table.insert(stripped, export_lines[j]) end
-        export_lines = stripped
-        break
-      end
-    end
+local function exported_path(stdout)
+  local ok, result = pcall(vim.json.decode, stdout or '')
+  if ok and type(result) == 'table' and type(result.text_path) == 'string' and result.text_path ~= '' then
+    return result.text_path
   end
-
-  for i, line in ipairs(export_lines) do
-    if vim.trim(line) == ARTICLE_BOUNDARY then
-      local article_only = {}
-      for j = i + 1, #export_lines do table.insert(article_only, export_lines[j]) end
-      export_lines = article_only
-      break
-    end
-  end
-
-  local streamer_text
-  local body = {}
-  local skip_next_streamer = false
-  for _, line in ipairs(export_lines) do
-    local trimmed = vim.trim(line)
-    local streamer = trimmed:match('^[Ss]treamer:%s*(.+)$')
-    if streamer then
-      streamer_text = streamer
-    elseif trimmed:match('^Eindredactie:%s*') then
-      -- Alleen workflowmetadata; niet exporteren.
-    elseif trimmed == '***' then
-      skip_next_streamer = true
-    elseif skip_next_streamer then
-      if trimmed ~= '' then skip_next_streamer = false end
-    elseif trimmed:match('^>%s') or trimmed == '>' then
-      local quote = trimmed:match('^>%s*(.+)$')
-      if quote and not streamer_text then streamer_text = quote end
-    else
-      table.insert(body, line)
-    end
-  end
-
-  local header = {}
-  if fm_credit then
-    local credit_name = fm_credit:gsub('^[Ff]oto:%s*', '')
-    table.insert(header, 'FOTO: ' .. credit_name)
-  end
-  if fm_caption then table.insert(header, 'FOTOBIJSCHRIFT: ' .. fm_caption) end
-  if streamer_text then table.insert(header, 'STREAMER: ' .. streamer_text) end
-
-  while #body > 0 and vim.trim(body[1]) == '' do table.remove(body, 1) end
-  while #body > 0 and vim.trim(body[#body]) == '' do table.remove(body) end
-
-  local final = {}
-  for _, line in ipairs(header) do table.insert(final, line) end
-  if #header > 0 then table.insert(final, '') end
-  for _, line in ipairs(body) do table.insert(final, line) end
-  return final
+  return nil, 'Het definitieve vormgevingspad ontbreekt.'
 end
 
 function M.finalize(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   local plan = plan_for(buf)
   if not plan then return nil end
-
   local valid, validation_error = M.validate(buf)
   if not valid then return nil, validation_error end
-  if vim.fn.mkdir(plan.dir, 'p') == 0 and vim.fn.isdirectory(plan.dir) ~= 1 then
-    return nil, 'Vormgevingsmap kon niet worden gemaakt: ' .. plan.dir
-  end
 
-  local path = plan.dir .. '/' .. plan.txt_name
-  if vim.fn.writefile(export_content(buf), path) ~= 0 then
-    return nil, 'Vormgevingstekst kon niet worden geschreven: ' .. path
+  local input = vim.fn.tempname()
+  if vim.fn.writefile(vim.api.nvim_buf_get_lines(buf, 0, -1, false), input) ~= 0 then
+    return nil, 'Vormgevingstekst kon niet worden voorbereid.'
   end
-  vim.b[buf].gn_export = nil
-  return path
+  local output = vim.fn.system(export_command(plan, input))
+  local success = vim.v.shell_error == 0
+  vim.fn.delete(input)
+  if not success then return nil, vim.trim(output) end
+  local path, error_message = exported_path(output)
+  if path then vim.b[buf].gn_export = nil end
+  return path, error_message
 end
 
 -- Kopieer definitieve uploadbestanden asynchroon vóór de tekst wordt afgerond.
@@ -192,14 +153,7 @@ function M.finalize_with_media(buf, article_path, done)
   local plan = plan_for(buf)
   if not plan then done(nil); return end
   local tick = vim.api.nvim_buf_get_changedtick(buf)
-  local command = {
-    require('texttools_commands').bin('python'), '-m', 'texttools.layout_media',
-    article_path, plan.dir, plan.txt_name,
-  }
-  if plan.img_name then
-    table.insert(command, '--image-name')
-    table.insert(command, plan.img_name)
-  end
+  local command = export_command(plan, article_path)
   local started = pcall(notifications.system, command, {
     text = true, timeout = 60000, texttools_activity = { action = 'Artikel · Vormgevingsexport', buf = buf },
   }, function(result)
@@ -217,8 +171,9 @@ function M.finalize_with_media(buf, article_path, done)
       -- ook de schone plattetekstexport atomisch geschreven. Daarmee blijven
       -- bijschriftontdubbeling, digitale secties en Markdownconversie gedeelde
       -- corelogica voor iedere toekomstige client.
-      vim.b[buf].gn_export = nil
-      done(plan.dir .. '/' .. plan.txt_name)
+      local path, error_message = exported_path(result.stdout)
+      if path then vim.b[buf].gn_export = nil end
+      done(path, error_message)
     end)
   end)
   if not started then done(nil, 'Foto-export kon niet worden gestart.') end

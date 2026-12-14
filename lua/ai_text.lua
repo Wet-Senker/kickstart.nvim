@@ -520,6 +520,7 @@ end
 local _control_keys = {
   p=true, r=true, e=true, b=true, c=true,
   prio=true, editie=true,
+  fotocode=true, fotobestanden=true,
   koppel=true, ontkoppel=true, suggestiereden=true, doublures=true,
   agenda=true, calendar=true, cal=true,
   facebook=true, facebook_tekst=true,
@@ -1915,10 +1916,19 @@ local function replace_edition_control_lines(buf, edition_lines)
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local fm, controls, body, sections, has_boundary = split_article_parts(lines)
   local new_controls = {}
+  local other_controls = {}
   local duplicate_suffix
   for _, line in ipairs(controls) do
-    if line:match('^%s*[eE]:') or line:lower():match('^%s*editie:') then
-      duplicate_suffix = line:match('%f[%a]DOUBLURE%f[%A].*$') or duplicate_suffix
+    local control = vim.trim(line):lower()
+    local key = control:match("^([%a][%a%d_]*)%s*:")
+    if key == "fotocode" or control:match("^f[1-9][0-9]*f$") then
+      table.insert(new_controls, line)
+    elseif key == "e" or key == "editie" then
+      if control:match("^e:") or control:match("^editie:") then
+        duplicate_suffix = line:match('%f[%a]DOUBLURE%f[%A].*$') or duplicate_suffix
+      end
+    elseif key ~= "suggestiereden" then
+      table.insert(other_controls, line)
     end
   end
   for _, line in ipairs(edition_lines or {}) do
@@ -1927,13 +1937,7 @@ local function replace_edition_control_lines(buf, edition_lines)
     end
     table.insert(new_controls, line)
   end
-  for _, line in ipairs(controls) do
-    local key = vim.trim(line):match("^([%a][%a%d_]*)%s*:")
-    key = key and key:lower() or nil
-    if key ~= "e" and key ~= "editie" and key ~= "suggestiereden" then
-      table.insert(new_controls, line)
-    end
-  end
+  vim.list_extend(new_controls, other_controls)
   vim.api.nvim_buf_set_lines(
     buf, 0, -1, false,
     reassemble_article(fm, new_controls, body, sections, has_boundary)
@@ -2949,6 +2953,19 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
   -- zo'n groep niet af: het is immers hetzelfde verhaal voor hetzelfde gebied.
   local results, errors = {}, {}
   local remaining = #tasks
+  local function format_variant(variant, done)
+    if not vim.api.nvim_buf_is_valid(buf)
+        or editorial_body_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) ~= vim.trim(source) then
+      done(variant)
+      return
+    end
+    M.tussenkopjes_streamer({
+      buf = buf, automatic = true, body = vim.split(variant, "\n", { plain = true }),
+      done = function(ok, formatted)
+        done(ok and formatted and table.concat(formatted, "\n") or variant)
+      end,
+    })
+  end
   local function apply_results(general_content)
     edition_review.create_rewrite_workspace(buf, source, codes, names, tasks, results,
       general_content, function(applied, _, fallback_task)
@@ -2967,7 +2984,7 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
             )
             return
           end
-          apply_results(general)
+          format_variant(general, apply_results)
         end, fallback_task)
       else
         notify_workflow(
@@ -3007,7 +3024,8 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
     variant_task.edit_mode = edit_mode
     M._edition_variant_runner(buf, code, origin, function(ok, variant, err, declined)
       if not ok then finish_variant(false, nil, err); return end
-      finish_variant(true, variant, nil, declined)
+      if declined then finish_variant(true, nil, nil, true); return end
+      format_variant(variant, function(formatted) finish_variant(true, formatted) end)
     end, variant_task)
   end
 end
@@ -3250,9 +3268,6 @@ local function post_full_article_rewrite(options)
     end
   end
 
-  -- Streamers zijn een bewuste handmatige redactiestap via <leader>at.
-  -- De definitieve herschrijfprompts leveren hun eigen tussenkopjes; hier
-  -- start daarom geen aanvullende opmaak- of streamer-AI meer.
   if options.after_start then options.after_start() end
 
   vim.b[buf].pubble_duplicate_gate_pending = true
@@ -3270,7 +3285,29 @@ local function post_full_article_rewrite(options)
         status = inherited and 'reused' or 'unavailable', reason = reason, request_mode = 'na_herschrijven',
       })
       check_duplicate_stage(buf, codes, "na_herschrijven", function(checked)
-        if not checked then return end
+        if not checked or not vim.api.nvim_buf_is_valid(buf) then return end
+        if options.format_article and edition_mode ~= "splitsen" then
+          local current = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+          if editorial_body_text(current) == vim.trim(rewritten_body_str) then
+            local review = duplicate_review_snapshot(buf, current)
+            M.tussenkopjes_streamer({
+              buf = buf, automatic = true,
+              done = function(formatted)
+                if not vim.api.nvim_buf_is_valid(buf) then return end
+                if formatted then
+                  local updated = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+                  rewritten_body_str = editorial_body_text(updated)
+                  rewritten_str = table.concat(updated, "\n")
+                  already_has_calendar_section = M._has_calendar_section(updated)
+                  inherit_duplicate_review(buf, review, codes, rewritten_body_str)
+                end
+                start_metadata_and_facebook_after_duplicate()
+                start_calendar_after_duplicate(codes)
+              end,
+            })
+            return
+          end
+        end
         start_metadata_and_facebook_after_duplicate()
         if edition_mode == "splitsen" then
           generate_edition_versions(
@@ -3491,6 +3528,7 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
         edit_mode = edit_mode,
         is_112_template = is_112_template ~= nil,
         duplicate_review = duplicate_review,
+        format_article = true,
       })
     end)
   end
@@ -4180,7 +4218,7 @@ local function build_calendar_section_lines(lines)
     city = "Stad (`Stad: ...`)",
     calendar_body = "agendatekst (na een lege regel onder de velden)",
     recurrence_until = "Herhaal tot (`Herhaal tot: YYYY-MM-DD`)",
-    schedule_mode = "Openingsschema (vul Herhaling, Dagen en Herhaal tot in)",
+    schedule_mode = "Openingsschema (gebruik Herhaling bij gelijke tijden en losse items bij wisselende tijden)",
     recurrence_exclusions_note = "Uitsluitingen (vul Uitgesloten datums in en verwijder Uitsluitingen controleren)",
   }
 
@@ -4309,12 +4347,14 @@ local function calendar_notice(meta_lines)
   }
   local details = {}
   local needs_opening_schedule = false
+  local needs_schedule_choice = false
   for index, item in ipairs(items) do
     local missing, seen = {}, {}
     local raw = item.missing_event_fields
     if type(raw) == 'string' then raw = { raw } end
     for _, field in ipairs(type(raw) == 'table' and raw or {}) do
       if field == 'schedule_mode' or field == 'recurrence_until' then needs_opening_schedule = true end
+      if field == 'schedule_mode' then needs_schedule_choice = true end
       local label = labels[field] or field
       if not seen[label] then missing[#missing + 1] = label; seen[label] = true end
     end
@@ -4331,8 +4371,11 @@ local function calendar_notice(meta_lines)
   local message = 'Kalendergegevens toegevoegd.'
   if #details > 0 then
     local hint = missing_fields and ' Vul aan bij ## Kalender.' or ' Controleer ## Kalender.'
+    if needs_schedule_choice then
+      hint = hint .. ' Gebruik bij wisselende tijden een afzonderlijk item per openingsdag.'
+    end
     if needs_opening_schedule then
-      hint = hint .. ' Regel je dit in de browser, vul dan het tabblad Herhaling in Pubble aan.'
+      hint = hint .. ' Regel je een herhaling in de browser, vul dan het tabblad Herhaling in Pubble aan.'
     end
     return message .. ' LET OP: ' .. table.concat(details, ' ') .. hint, vim.log.levels.WARN
   end
@@ -4531,7 +4574,7 @@ local function write_calendar_section(buf, meta_lines, explicit_request, task_sc
     }, function(data)
     if not data or data.status ~= 'applied' then
       if data and data.status == 'conflict' then
-        notifications.notify('Kalenderblok is intussen bewerkt. Je wijzigingen zijn behouden; gebruik <leader>ac alleen als je opnieuw wilt genereren.',
+        notifications.notify(data.message or 'Kalenderblok is intussen bewerkt. Je wijzigingen zijn behouden; gebruik <leader>ac alleen als je opnieuw wilt genereren.',
           vim.log.levels.WARN, { buf = buf })
       end
       if task_scope then notifications.task_result('not_applied', task_scope) end
@@ -6490,7 +6533,6 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
 
   local _do_pubble_send
   local resolved_publication
-  local today_gaps
 
   local function same_edition_codes(left, right)
     if type(left) ~= "table" or type(right) ~= "table" or #left ~= #right then
@@ -6669,7 +6711,19 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     return true
   end
 
+  -- Alleen expliciet gekozen vrije plekken krijgen de extra bezettingscontrole.
+  local today_gaps = {}
+  local function review_plan(dates, skipped)
+    return {
+      display_dates = dates, editions = resolved_editions,
+      today_gaps = next(today_gaps) and today_gaps or nil,
+      skip_newspaper_editions = skipped,
+      late_newspaper_decision = vim.b[buf].late_newspaper_decision,
+    }
+  end
+
   local function send_unpublished()
+    today_gaps = {}
     if not mark_web_unpublished() then
       discard_unpublished_temp()
       notifications.notify("Ongepubliceerd plaatsen mislukt: artikelgrens ontbreekt.", vim.log.levels.ERROR)
@@ -6678,7 +6732,6 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     -- Een concept heeft geen publicatiedatum en mag geen toekomstige
     -- vervolgpublicaties voorbereiden. Het hoofdartikel en de agenda-items
     -- worden door pubble-send wel als inactieve concepten aangemaakt.
-    today_gaps = nil
     _do_pubble_send({}, true, true)
   end
 
@@ -6703,6 +6756,41 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     _do_pubble_send(display_dates or {})
   end
 
+  local function choose_review_web_date(code, name, web_day, current, done)
+    workflow_system({ pubble_schedule, code, '--article', temp_file }, { text = true }, function(result)
+      notifications.schedule(function()
+        if not current() then done(nil); return end
+        local ok, data = pcall(vim.json.decode, result.stdout or '')
+        local info = result.code == 0 and ok and type(data) == 'table' and data[code] or nil
+        local counts = type(info) == 'table' and type(info.counts) == 'table' and info.counts or nil
+        local suggested = type(info) == 'table' and type(info.suggested) == 'string' and info.suggested or nil
+        local latest = type(info) == 'table' and type(info.latest_date) == 'string' and info.latest_date or nil
+        local newspaper_days = type(info) == 'table' and type(info.publication_dates) == 'table' and info.publication_dates or {}
+        local extra = { { value = 'direct', label = 'Direct plaatsen' } }
+        if embargo_publication_at then
+          table.insert(extra, 1, { value = embargo_publication_at,
+            label = 'Na embargo plaatsen · ' .. embargo_publication_at:gsub('T', ' ') })
+        end
+        require('date_picker').choose({
+          prompt = 'Webpublicatiedatum aanpassen · ' .. name,
+          source_buf = buf, suggested = suggested, extra_choices = extra,
+          format_day = function(day)
+            local count = counts and tostring(counts[day.date] or 0) or '?'
+            return day.date .. '  ' .. day.weekday .. '  (' .. count .. ')'
+              .. (vim.tbl_contains(newspaper_days, day.date) and ' 🗞' or '')
+              .. (latest and day.date > latest and '  (na adviesdatum)' or '')
+              .. (day.date == web_day and ' · huidige keuze' or '')
+          end,
+        }, function(value)
+          if value and value:match('^%d%d%d%d%-%d%d%-%d%d$') then
+            value = value .. ':' .. tostring(counts and counts[value] or 0)
+          end
+          done(value)
+        end)
+      end)
+    end, 'Publicatieplanning · Ophalen', buf)
+  end
+
   -- Bouw pubble-send-aanroep en voer hem uit (na eventuele planningsdialoog).
   _do_pubble_send = function(
     display_dates,
@@ -6711,7 +6799,14 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     dates_checked
   )
     if not dates_checked and (not resolved_publication or resolved_publication.text_date_check_required == true) then
-      require('publication_dates').review(buf, temp_file, resolved_editions, display_dates or {}, function(action, transition)
+      require('publication_dates').review(buf, temp_file, resolved_editions, display_dates or {}, function(action, transition, reviewed_dates)
+        if reviewed_dates and not vim.deep_equal(reviewed_dates, display_dates or {}) then
+          for code in pairs(today_gaps) do
+            if reviewed_dates[code] ~= display_dates[code] then today_gaps[code] = nil end
+          end
+          event_preparation_complete = false
+        end
+        display_dates = reviewed_dates or display_dates
         if action == 'ready' then
           if transition then M._advance_newspaper_decision(buf, transition.before) end
           staged_input_tick = require('buffer_revision').advance(staged_input_tick, transition)
@@ -6719,11 +6814,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           return
         end
         if action == 'edit' then
-          vim.b[buf].publication_review_state = {
-            display_dates = display_dates, today_gaps = today_gaps, editions = resolved_editions,
-            skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-            late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-          }
+          vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
           notify_workflow('Pas de genoemde passage aan, sla een krantvariant op met :w en druk daarna opnieuw <leader>aw op de bron. De gekozen planning blijft bewaard.', vim.log.levels.INFO,
             { buf = buf, attention = true })
         elseif action == 'dates' then
@@ -6734,7 +6825,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         end
         discard_unpublished_temp()
         if action == 'dates' then notifications.schedule(function() M.pubble_send(buf) end) end
-      end)
+      end, choose_review_web_date)
       return
     end
     vim.b[buf].publication_in_progress = true
@@ -6772,13 +6863,14 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       "--require-article-boundary",
       "--result-json",
     }
+    if layout_export.pending(buf) then table.insert(cmd, "--layout-export-pending") end
     if skip_calendar then table.insert(cmd, "--without-calendar") end
     if next(display_dates) ~= nil then
       table.insert(cmd, "--display-dates")
       table.insert(cmd, vim.fn.json_encode(display_dates))
     end
-    if today_gaps then
-      vim.list_extend(cmd, { "--today-gaps", vim.fn.json_encode(today_gaps) })
+    if next(today_gaps) then
+      vim.list_extend(cmd, { '--today-gaps', vim.json.encode(today_gaps) })
     end
     local web_status_reported = false
     local execute_send
@@ -6790,13 +6882,24 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           result.stderr
         )
         if not web_status_reported then web_status_reported = M._notify_web_publication_result(buf, publication_status) end
+        local first_phase = publication_status and publication_status.phases[1]
+        if type(first_phase) == 'table' and first_phase.name == 'planning' and first_phase.status == 'failed' then
+          finish_attempt()
+          vim.b[buf].publication_in_progress = false
+          vim.b[buf].publication_review_state = nil
+          vim.b[buf].event_review_state = nil
+          if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
+          discard_unpublished_temp()
+          notifications.notify((first_phase.detail or 'Kies de planning opnieuw.') .. ' Druk opnieuw op <leader>aw.', vim.log.levels.WARN)
+          return
+        end
         if publication_status and publication_status.mode == 'needs_newspaper_deadline' then
           finish_attempt()
           vim.b[buf].publication_in_progress = false
           if vim.fn.filereadable(temp_file) == 1 then
             if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
           end
-          local planning = { display_dates = display_dates, today_gaps = today_gaps, editions = resolved_editions }
+          local planning = review_plan(display_dates)
           discard_unpublished_temp()
           M._resume_newspaper_deadline_review(buf, publication_status, planning, function(ready, err)
             if ready then
@@ -6816,11 +6919,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             -- maar overschrijf nooit een bewerking tijdens de voorbereiding.
             if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
           end
-          vim.b[buf].publication_review_state = {
-            display_dates = display_dates, today_gaps = today_gaps, editions = resolved_editions,
-            skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-            late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-          }
+          vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
           discard_unpublished_temp()
           notifications.notify('Tekst of publicatiedatum vereist opnieuw controle; er is niets verzonden. Start opnieuw met <leader>aw.', vim.log.levels.WARN)
           return
@@ -6859,13 +6958,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           -- nodig had. Dezelfde publication_review_state die de event- en
           -- kranttijdvoorbereiding hierboven al gebruiken laat de herstart die
           -- keuzes herkennen en direct doorgaan naar _do_pubble_send.
-          vim.b[buf].publication_review_state = {
-            display_dates = display_dates,
-            today_gaps = today_gaps,
-            editions = resolved_editions,
-            skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-            late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-          }
+          vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
           if vim.fn.filereadable(temp_file) == 1 then
             if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
           end
@@ -6879,14 +6972,6 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         if result.code ~= 0 then
           finish_attempt()
           publication_recovery.restore(buf, temp_file, send_input_tick, true)
-          local phase = publication_status and publication_status.phases[1]
-          if today_gaps and type(phase) == "table" and phase.name == "planning" and phase.status == "failed" then
-            vim.b[buf].publication_in_progress = false
-            vim.b[buf].publication_review_state = nil
-            vim.b[buf].event_review_state = nil
-            notify_workflow(phase.detail or "Kies de planning opnieuw.", vim.log.levels.WARN, { buf = buf })
-            return
-          end
         end
 
         -- A crop failure is optional; upload, rights and photo-set errors are not.
@@ -7293,12 +7378,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             end
             if timing_prepared then
               vim.b[buf].publication_in_progress = false
-              vim.b[buf].publication_review_state = {
-                display_dates = display_dates,
-                today_gaps = today_gaps,
-                editions = resolved_editions,
-                late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-              }
+              vim.b[buf].publication_review_state = review_plan(display_dates)
               discard_unpublished_temp()
               notify_workflow(
                 timing_problem or review_message or ("Controleer de aparte kranttekst bij ## Kranttijdsversies; "
@@ -7321,11 +7401,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         event_prepare(buf, temp_file, display_dates, resolved_editions, function(ok, err, prepared)
           vim.b[buf].publication_in_progress = false
           if ok and prepared then
-            vim.b[buf].publication_review_state = {
-              display_dates = display_dates, today_gaps = today_gaps, editions = resolved_editions,
-              skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-              late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-            }
+            vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
             notify_workflow('De volledige dagreminder staat klaar, inclusief uit-tips en afsluiting. Controleer de tekst en druk daarna opnieuw <leader>aw.',
               vim.log.levels.INFO, { buf = buf, attention = true })
           else
@@ -7381,13 +7457,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           end
           if timing_problem then
             vim.b[buf].publication_in_progress = false
-            vim.b[buf].publication_review_state = {
-              display_dates = display_dates,
-              today_gaps = today_gaps,
-              editions = resolved_editions,
-              skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-              late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-            }
+            vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
             discard_unpublished_temp()
             notify_workflow(timing_problem, vim.log.levels.WARN, { buf = buf, attention = true })
             return
@@ -7396,13 +7466,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           local function finish_preparation(event_prepared)
             if timing_prepared or event_prepared then
               vim.b[buf].publication_in_progress = false
-              vim.b[buf].publication_review_state = {
-                display_dates = display_dates,
-                today_gaps = today_gaps,
-                editions = resolved_editions,
-                skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-                late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-              }
+              vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
               discard_unpublished_temp()
               local what
               if timing_prepared and event_prepared then
@@ -7476,10 +7540,10 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       or vim.b[buf].event_review_state
   if type(review_state) == "table" then
     resolved_editions = review_state.editions or {}
-    today_gaps = review_state.today_gaps
     editie = table.concat(resolved_editions, ", ")
     vim.b[buf].skip_newspaper_editions = review_state.skip_newspaper_editions
     vim.b[buf].late_newspaper_decision = review_state.late_newspaper_decision
+    today_gaps = review_state.today_gaps or {}
     _do_pubble_send(review_state.display_dates or {}, true)
     return
   end
@@ -7730,6 +7794,10 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         notify_workflow(msg)
       end
 
+      if type(resolved.photo) == 'table' and resolved.photo.source == 'dropzone' and #(resolved.photo.files or {}) > 0 then
+        notify_workflow('Inboxfoto’s bij dit artikel: ' .. table.concat(resolved.photo.files, ', '))
+      end
+
       local resolved_priority_message = priority_message(resolved)
       if resolved_priority_message then
         notify_workflow(
@@ -7830,42 +7898,6 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         return type(value) == "table" and value or nil
       end
 
-      local function clock(value)
-        if type(value) == "string" then
-          return value:match("^%d%d%d%d%-%d%d%-%d%dT(%d%d:%d%d)")
-        end
-      end
-
-      local function free_slots(code)
-        local info = schedule_info(code)
-        local slots = optional_table(info and info.today_slots)
-        if slots.gap_minutes ~= 60 and slots.gap_minutes ~= 30 then return end
-        if clock(optional_table(slots.times)[1]) then return slots end
-      end
-
-      local function choose_today(code, slots, accept, go_back)
-        local times = vim.tbl_filter(function(value) return clock(value) ~= nil end, slots.times)
-        vim.ui.select(times, {
-          prompt = (editie_namen[code] or code) .. " — vrije plekken vandaag"
-            .. (slots.gap_minutes == 30 and " (minimaal 30 minuten afstand)" or ""),
-          source_buf = buf,
-          format_item = clock,
-        }, function(value)
-          if value then accept(value, slots.gap_minutes) else go_back() end
-        end)
-      end
-
-      local function send_today_selection(values)
-        if not require('buffer_revision').matches(buf, staged_input_tick) then
-          finish_planning("cancelled")
-          discard_unpublished_temp()
-          notify_workflow("Het artikel is gewijzigd. Open de publicatieplanning opnieuw.", vim.log.levels.WARN)
-          return
-        end
-        finish_planning("today_slots")
-        send_published(values)
-      end
-
       -- Bouw een lijst van 7 opeenvolgende dagen (als items + values),
       -- markeer de aanbevolen dag en krantendata.
       local function build_week_items(info, week_offset)
@@ -7947,9 +7979,34 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         end)
       end
 
+      local slots = require('publication_slots')
+      local function current_slot_choice()
+        if not vim.api.nvim_buf_is_valid(buf)
+            or vim.b[buf].publication_planning_pending ~= planning_generation then return false end
+        if require('buffer_revision').matches(buf, staged_input_tick) then return true end
+        finish_planning('cancelled')
+        discard_unpublished_temp()
+        notify_workflow('Artikel gewijzigd tijdens de tijdkeuze. Druk opnieuw op <leader>aw.', vim.log.levels.WARN)
+        return false
+      end
+
+      local function choose_slots(offer, accept, back)
+        if not current_slot_choice() then return end
+        offer.choose(buf, function(dates, gaps)
+          if not current_slot_choice() then return end
+          if not dates then
+            finish_planning('cancelled')
+            discard_unpublished_temp()
+            notify_workflow('Verzending geannuleerd.', vim.log.levels.INFO)
+            return
+          end
+          accept(dates, gaps)
+        end, function() if current_slot_choice() then back() end end)
+      end
+
       local function ask_edition(idx)
         if idx > #edition_codes then
-          if today_gaps then send_today_selection(display_dates) else send_published(display_dates) end
+          send_published(display_dates)
           return
         end
 
@@ -7958,11 +8015,10 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
 
         local function show_week(week_offset)
           local items, item_values, base = build_week_items(info, week_offset)
-          local slots = week_offset == 0 and free_slots(code)
-          if slots then
-            table.insert(items, 1, slots.gap_minutes == 30
-              and "Vandaag geen uur vrij — bekijk halfuurplekken" or "Bekijk vrije tijdstippen vandaag")
-            table.insert(item_values, 1, "__today__")
+          local offer = week_offset == 0 and has_data and slots.offer({ code }, sched_data, editie_namen, true)
+          if offer then
+            table.insert(items, 1, offer.label)
+            table.insert(item_values, 1, '__today__')
           end
           if week_offset > 0 then
             table.insert(items, "← Vorige week")
@@ -7990,8 +8046,19 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
               notify_workflow("Verzending geannuleerd.", vim.log.levels.INFO)
               return
             end
-            local value = choice_idx and item_values[choice_idx] or "direct"
-            if value == "__next__" then
+            if next(today_gaps) and not current_slot_choice() then return end
+            local value = item_values[choice_idx or (vim.fn.index(items, choice) + 1)]
+            if not value then
+              finish_planning('cancelled')
+              discard_unpublished_temp()
+              return
+            elseif value == '__today__' then
+              choose_slots(offer, function(dates, gaps)
+                display_dates[code], today_gaps[code] = dates[code], gaps[code]
+                if idx == #edition_codes then finish_planning('adjusted_dates') end
+                ask_edition(idx + 1)
+              end, function() show_week(0) end)
+            elseif value == "__next__" then
               show_week(week_offset + 1)
             elseif value == "__prev__" then
               show_week(week_offset - 1)
@@ -8000,15 +8067,9 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
               send_unpublished()
             elseif value == "__priority__" then
               choose_priority_and_restart()
-            elseif value == "__today__" then
-              choose_today(code, slots, function(time, gap)
-                today_gaps = today_gaps or {}
-                display_dates[code], today_gaps[code] = time, gap
-                ask_edition(idx + 1)
-              end, function() show_week(week_offset) end)
             else
               display_dates[code] = value
-              if idx == #edition_codes and not today_gaps then finish_planning("adjusted_dates") end
+              if idx == #edition_codes then finish_planning("adjusted_dates") end
               ask_edition(idx + 1)
             end
           end)
@@ -8060,14 +8121,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         end
       end
 
-      local all_have_slots = true
-      local half_hour_needed = false
-      for _, code in ipairs(edition_codes) do
-        local slots = free_slots(code)
-        all_have_slots = all_have_slots and slots ~= nil
-        half_hour_needed = half_hour_needed or (slots ~= nil and slots.gap_minutes == 30)
-      end
-      if not all_recommended and not all_have_slots then
+      if not all_recommended then
         ask_edition(1)
         return
       end
@@ -8101,58 +8155,14 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           table.insert(prompt_lines, "  " .. entry)
         end
       end
-      local today_label
-      if all_have_slots then
-        if #edition_codes == 1 then
-          today_label = half_hour_needed and "Vandaag geen uur vrij — bekijk halfuurplekken"
-            or ("Eerstvolgende vrije plek — vandaag " .. clock(free_slots(edition_codes[1]).times[1]) .. " uur")
-        else
-          today_label = "Eerstvolgende vrije plekken — vandaag"
-        end
-      end
-      local items = { adjust_label, "Direct plaatsen", priority_label, unpublished_label }
-      if today_label then table.insert(items, 1, today_label) end
-      if all_recommended then table.insert(items, 1, accept_label) end
-      local show_summary
-      local function choose_first_slots(values, gaps, idx)
-        local code = edition_codes[idx]
-        if code then
-          local slots = free_slots(code)
-          local function continue(time, gap)
-            values[code], gaps[code] = time, gap
-            choose_first_slots(values, gaps, idx + 1)
-          end
-          if slots.gap_minutes == 30 then
-            choose_today(code, slots, continue, show_summary)
-          else
-            continue(slots.times[1], slots.gap_minutes)
-          end
-          return
-        end
-        local function send()
-          today_gaps = gaps
-          send_today_selection(values)
-        end
-        if #edition_codes == 1 then
-          send()
-          return
-        end
-        local lines = { "Vrije plekken vandaag" }
-        for _, edition in ipairs(edition_codes) do
-          table.insert(lines, edition .. " " .. clock(values[edition]))
-        end
-        local accept = "Tijdstippen accepteren"
-        vim.ui.select({ accept, adjust_label, "Terug" }, {
-          prompt = table.concat(lines, "\n"),
+      local offer = has_data and slots.offer(edition_codes, sched_data, editie_namen)
+      local items = { accept_label, adjust_label, "Direct plaatsen", priority_label, unpublished_label }
+      if offer then table.insert(items, 2, offer.label) end
+      local function show_summary()
+        vim.ui.select(items, {
+          prompt = table.concat(prompt_lines, "\n"),
           source_buf = buf,
         }, function(choice)
-          if choice == accept then send()
-          elseif choice == adjust_label then ask_edition(1)
-          else show_summary() end
-        end)
-      end
-      show_summary = function()
-        vim.ui.select(items, { prompt = table.concat(prompt_lines, "\n"), source_buf = buf }, function(choice)
           if choice == nil then
             finish_planning("cancelled")
             discard_unpublished_temp()
@@ -8160,8 +8170,12 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           elseif choice == accept_label then
             finish_planning("recommended_dates")
             send_published(recommended)
-          elseif choice == today_label then
-            choose_first_slots({}, {}, 1)
+          elseif offer and choice == offer.label then
+            choose_slots(offer, function(dates, gaps)
+              today_gaps = gaps
+              finish_planning('today_slots')
+              send_published(dates)
+            end, show_summary)
           elseif choice == adjust_label then
             ask_edition(1)
           elseif choice == priority_label then
@@ -8169,7 +8183,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           elseif choice == unpublished_label then
             finish_planning("unpublished")
             send_unpublished()
-          else
+          elseif choice == "Direct plaatsen" then
             finish_planning("direct")
             send_published({})
           end
@@ -9334,7 +9348,9 @@ local function scan_paragraphs(body)
       table.insert(paras, {
         s = start_i,
         e = i - 1,
-        heading = (i - 1 == start_i) and text:match("^%*%*.+%*%*$") ~= nil,
+        heading = i - 1 == start_i and (text:match("^%*%*.+%*%*$") ~= nil
+          or text:match("^__.+__$") ~= nil or text:match("^#+%s+%S") ~= nil),
+        streamer = text:match("^>") ~= nil or text:lower():match("^streamer%s*:") ~= nil,
       })
     end
   end
@@ -9343,27 +9359,28 @@ end
 
 -- Voeg tussenkopjes deterministisch in. `koppen` is een lijst {n=…, kop=…}
 -- (kop hoort direct bóven alinea n). Ongeldige posities worden overgeslagen:
--- boven kop/lead, direct na de intro (n=3) of boven de laatste alinea.
--- Invoegen van achter naar voren zodat de alinea-indexen geldig blijven.
+-- boven kop/lead, direct na de intro of naast een ander opmaakelement.
 local function insert_headings(body, koppen, paras, has_headline)
-  table.sort(koppen, function(a, b) return a.n > b.n end)
-  local out = {}
-  for i, l in ipairs(body) do out[i] = l end
   local first_allowed = has_headline and 4 or 3
   for _, k in ipairs(koppen) do
-    if k.n >= first_allowed and k.n <= #paras - 1 then
-      table.insert(out, paras[k.n].s, "")
-      table.insert(out, paras[k.n].s, "**" .. k.kop .. "**")
+    local paragraph = paras[k.n]
+    if k.n >= first_allowed and paragraph and not paragraph.heading and not paragraph.streamer
+        and not paras[k.n - 1].heading and not paras[k.n - 1].streamer then
+      local out = vim.deepcopy(body)
+      table.insert(out, paragraph.s, "")
+      table.insert(out, paragraph.s, "**" .. k.kop .. "**")
+      return out
     end
   end
-  return out
+  return body
 end
 
 -- Plaats een streamer deterministisch rond het inhoudelijke midden. De eerste
 -- bodyalinea is de kop; de tweede is de lead/eerste tekstalinea en telt mee,
 -- ook wanneer die vet staat. Losse vetregels verderop zijn tussenkoppen en
 -- tellen niet mee. De streamer komt nooit direct na die eerste tekstalinea,
--- nooit na de laatste tekstalinea en nooit direct naast een **tussenkop**.
+-- nooit direct naast een **tussenkop**. Als er geen plek in de body is,
+-- komt de streamer na de laatste tekstalinea.
 -- Web maakt er een quote-widget van, print een <<STREAMER>>-markering — beide
 -- op dezelfde plek.
 local function insert_streamer_midway(body, streamer_text, has_headline)
@@ -9377,7 +9394,7 @@ local function insert_streamer_midway(body, streamer_text, has_headline)
       table.insert(prose, i)
     end
   end
-  if #prose < 3 then return nil end  -- geen veilige grens rond het midden
+  if #prose == 0 then return nil end
 
   -- Kandidaatgrens = invoegen na een echte tekstalinea. Positie 1 (de lead)
   -- en de laatste positie vallen altijd af. Zoek vanaf het midden naar buiten.
@@ -9395,9 +9412,7 @@ local function insert_streamer_midway(body, streamer_text, has_headline)
     end
     if best then break end
   end
-  if not best then
-    return nil
-  end
+  best = best or prose[#prose]
 
   local out = {}
   for idx, l in ipairs(body) do
@@ -9464,48 +9479,64 @@ end
 -- kop behouden kan altijd.
 function M.tussenkopjes_streamer(options)
   options = options or {}
-  local completed = false
-  local function complete(ok)
-    if completed then return end
-    completed = true
-    if options.done then options.done(ok) end
-  end
   local automatic = options.automatic == true
   local buf = options.buf or vim.api.nvim_get_current_buf()
   local job_buf = options.job_buf or buf
+  local detached = options.body ~= nil
+  local lock_held = false
+  local completed = false
+  local function set_running(running)
+    if detached or not vim.api.nvim_buf_is_valid(buf) then return end
+    lock_held = running
+    vim.b[buf].article_structure_running = running
+  end
+  local function complete(ok, formatted_body)
+    if completed then return end
+    completed = true
+    if lock_held then set_running(false) end
+    if options.done then options.done(ok, formatted_body) end
+  end
   local function cancelled()
-    notifications.schedule(function()
-      if vim.api.nvim_buf_is_valid(buf) then vim.b[buf].article_structure_running = false end
-      complete(false)
-    end)
+    notifications.schedule(function() complete(false) end)
   end
   if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
-  if vim.b[buf].article_structure_running then complete(false); return end
-  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  local fm, ctrl, body, sections, has_boundary = split_article_parts(lines)
+  if not detached and vim.b[buf].article_structure_running then
+    if not automatic then
+      notify_workflow('De artikelopmaak loopt al. Gebruik <leader>at zodra die klaar is.', vim.log.levels.INFO)
+    end
+    complete(false)
+    return
+  end
+  local function read_body()
+    if detached then return options.body end
+    local _, _, current_body = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+    return current_body
+  end
+  local body = read_body()
   if not options.headline then
-    vim.b[buf].article_structure_running = true
+    set_running(true)
     inspect_article_headline(body, function(inspection)
       if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
-      vim.b[buf].article_structure_running = false
-      local _, _, current_body = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      if not inspection or not vim.deep_equal(current_body, body) then complete(false); return end
+      set_running(false)
+      if not inspection or not vim.deep_equal(read_body(), body) then complete(false); return end
       local next_options = vim.tbl_extend('force', {}, options, { headline = inspection, done = complete })
       M.tussenkopjes_streamer(next_options)
     end, job_buf)
     return
   end
   local headline = options.headline
-  if not headline then complete(true); return end
-  if automatic and not headline.automatic_structure then complete(true); return end
-  vim.b[buf].article_structure_running = true
+  local subheadings_allowed = headline.subheadings_allowed
+  local streamer_allowed = headline.streamer_allowed
+  -- Compatibiliteit met een oudere article-headline-installatie.
+  if subheadings_allowed == nil then subheadings_allowed = headline.automatic_structure == true end
+  if streamer_allowed == nil then streamer_allowed = headline.automatic_structure == true end
+  if automatic and not (subheadings_allowed or streamer_allowed) then complete(true, body); return end
+  set_running(true)
   local has_headline = headline.has_headline == true
-  local structure_allowed = headline.automatic_structure == true
+  local source_body = body
   local paras = scan_paragraphs(body)
 
-  -- De herschrijf-AI mag zelf al tussenkopjes hebben geleverd. Binnen het
-  -- artikelcontract is een losse vetregel na kop en lead een tussenkop; stuur
-  -- de body dan niet nogmaals naar dezelfde tussenkopjesprompt.
+  -- Bestaande tussenkoppen zijn redactionele keuzes.
   local has_subheadings = options.streamer_only == true
   local first_subheading = has_headline and 3 or 2
   for index = first_subheading, #paras do
@@ -9517,11 +9548,13 @@ function M.tussenkopjes_streamer(options)
 
   local existing_streamer = nil
   for _, l in ipairs(body) do
-    local s = l:match("^>%s*(.+)$")
-    if s then existing_streamer = vim.trim(s); break end
-    if vim.trim(l) == ">" then existing_streamer = ""; break end
+    local s = l:match("^%s*>%s*(.*)$")
+    if s == nil and l:lower():match("^%s*streamer%s*:") then s = l:match(":%s*(.*)$") end
+    if s ~= nil then existing_streamer = vim.trim(s); break end
   end
-  local has_streamer = existing_streamer ~= nil
+  local request_subheading = subheadings_allowed and not has_subheadings
+    and #paras >= (has_headline and 4 or 3)
+  local request_streamer = streamer_allowed and existing_streamer == nil
 
   local body_text = table.concat(body, "\n")
 
@@ -9538,22 +9571,19 @@ function M.tussenkopjes_streamer(options)
   local results = { koppen = nil, streamer = nil, kopopties = nil }
   -- Slots voor uitsluitend ontbrekende structuuronderdelen. In de handmatige
   -- route blijven kopopties beschikbaar, ook als de body al tussenkopjes heeft.
-  local pending = ((not structure_allowed or has_subheadings) and 0 or 1)
-    + ((not structure_allowed or has_streamer) and 0 or 1)
+  local pending = (request_subheading and 1 or 0)
+    + (request_streamer and 1 or 0)
     + (automatic and 0 or 1)
 
   if pending == 0 then
-    vim.b[buf].article_structure_running = false
-    complete(true)
+    complete(true, source_body)
     return
   end
 
   local function finish()
-    if pending > 0 then return end
+    if completed or pending > 0 then return end
     if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
-    vim.b[buf].article_structure_running = false
-    local _, _, current_body = split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-    if not vim.deep_equal(current_body, body) then
+    if not vim.deep_equal(read_body(), source_body) then
       notify_workflow('Artikel gewijzigd tijdens opmaak; gebruik <leader>at om opnieuw op te maken.', vim.log.levels.WARN)
       complete(false)
       return
@@ -9565,25 +9595,21 @@ function M.tussenkopjes_streamer(options)
       local n, kop = l:match("^%s*%[?(%d+)%]?%s*[:%.%)]%s*(.+)$")
       if n and kop then
         kop = vim.trim(kop):gsub("^%*+", ""):gsub("%*+$", ""):gsub("%.$", "")
-        if kop ~= "" then table.insert(koppen, { n = tonumber(n), kop = kop }) end
+        if kop ~= "" and #vim.split(kop, "%s+") <= 4 then
+          table.insert(koppen, { n = tonumber(n), kop = kop })
+        end
       end
     end
 
-    local new_body = (not structure_allowed or has_subheadings)
-        and vim.deepcopy(body)
-        or insert_headings(body, koppen, paras, has_headline)
+    local new_body = #koppen == 0 and body or insert_headings(body, koppen, paras, has_headline)
     local headings_added = not vim.deep_equal(new_body, body)
-    if structure_allowed and not has_subheadings and #koppen == 0 then
-      notify_workflow(
-        "Geen tussenkopjes toegevoegd (artikel te kort of AI gaf niets terug).",
-        vim.log.levels.INFO
-      )
-    end
 
+    local streamer_added = false
     if results.streamer and results.streamer ~= "" then
       local with_streamer = insert_streamer_midway(new_body, results.streamer, has_headline)
       if with_streamer then
         new_body = with_streamer
+        streamer_added = true
       else
         notify_workflow(
           "Artikel te kort voor een mid-tekst streamer — overgeslagen.",
@@ -9594,35 +9620,26 @@ function M.tussenkopjes_streamer(options)
 
     local function write_body(final_body)
       if not vim.api.nvim_buf_is_valid(buf) then complete(false); return end
+      local headline_changed = not vim.deep_equal(final_body, new_body)
+      if not (headings_added or streamer_added or headline_changed) then
+        complete(true, source_body)
+        return
+      end
+      if detached then complete(true, final_body); return end
       local latest_fm, latest_ctrl, latest_body, latest_sections, latest_boundary =
         split_article_parts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      if not vim.deep_equal(latest_body, body) then complete(false); return end
+      if not vim.deep_equal(latest_body, source_body) then complete(false); return end
       vim.api.nvim_buf_set_lines(
         buf, 0, -1, false,
         reassemble_article(latest_fm, latest_ctrl, final_body, latest_sections, latest_boundary)
       )
-      if not vim.deep_equal(final_body, body) then
-        local changes = {}
-        if headings_added then
-          table.insert(changes, 'tussenkopjes toegevoegd')
-        end
-        local before_streamers, after_streamers = 0, 0
-        for _, line in ipairs(body) do if line:match('^%s*>%s+') then before_streamers = before_streamers + 1 end end
-        for _, line in ipairs(final_body) do if line:match('^%s*>%s+') then after_streamers = after_streamers + 1 end end
-        if after_streamers > before_streamers then table.insert(changes, 'streamer toegevoegd') end
-        if not vim.deep_equal(final_body, new_body) then table.insert(changes, 'kop aangepast') end
-        if #changes > 0 then
-          notify_workflow('Tekstopmaak: ' .. table.concat(changes, '; ') .. '.', vim.log.levels.INFO,
-            { buf = buf, kind = 'success', inline = true, notice_key = 'text-structure', resolved = true })
-        end
-      end
-      if structure_allowed and has_streamer then
-        notify_workflow(
-          "Tussenkopjes toegevoegd; eigen > streamer blijft staan.",
-          vim.log.levels.INFO
-        )
-      end
-      complete(true)
+      local changes = {}
+      if headings_added then table.insert(changes, 'tussenkopjes toegevoegd') end
+      if streamer_added then table.insert(changes, 'streamer toegevoegd') end
+      if headline_changed then table.insert(changes, 'kop aangepast') end
+      notify_workflow('Tekstopmaak: ' .. table.concat(changes, '; ') .. '.', vim.log.levels.INFO,
+        { buf = buf, kind = 'success', inline = true, notice_key = 'text-structure', resolved = true })
+      complete(true, final_body)
     end
 
     -- Twee kopregels; nummering/bullets/vetmarkering van de AI wordt gestript.
@@ -9645,7 +9662,7 @@ function M.tussenkopjes_streamer(options)
     vim.ui.select(items, { prompt = "Kop kiezen:" }, function(choice)
       if choice and choice ~= keep_label then
         apply_selected_headline(new_body, choice, function(with_headline)
-          if with_headline then write_body(with_headline) else complete(false) end
+          write_body(with_headline or new_body)
         end, job_buf)
         return
       end
@@ -9656,7 +9673,7 @@ function M.tussenkopjes_streamer(options)
   -- De streamer gaat mee als context; de kop blijft zelfstandig het hoofdnieuws
   -- vertellen. Start zodra de streamertekst bekend is (eventueel leeg).
   local function launch_kopopties(streamer_text)
-    if automatic then return end
+    if automatic or completed then return end
     local input = "Kopstatus: " .. headline_status .. "\n"
     if streamer_text and streamer_text ~= "" then
       input = input .. "Streamer: " .. streamer_text .. "\n"
@@ -9685,11 +9702,11 @@ function M.tussenkopjes_streamer(options)
     )
   end
 
-  if has_streamer or not structure_allowed then
+  if not request_streamer then
     launch_kopopties(existing_streamer)
   end
 
-  if structure_allowed and not has_subheadings then
+  if request_subheading then
     ai_system(
       { aitext, "tussenkopjes" },
       { text = true, stdin = numbered_text },
@@ -9710,7 +9727,7 @@ function M.tussenkopjes_streamer(options)
     )
   end
 
-  if structure_allowed and not has_streamer then
+  if request_streamer then
     ai_system(
       { aitext, "streamer" },
       { text = true, stdin = body_text },
@@ -9723,7 +9740,7 @@ function M.tussenkopjes_streamer(options)
             end
           else
             notify_workflow(
-              "Streamer genereren mislukt — alleen tussenkopjes toegepast.",
+              "Streamer genereren mislukt.",
               vim.log.levels.WARN
             )
           end
@@ -9740,7 +9757,7 @@ function M.tussenkopjes_streamer(options)
 end
 
 require("user_dialog").keymap("n", "<leader>at", M.tussenkopjes_streamer, {
-  desc = "Vanaf 350 woorden tussenkopjes + streamer; altijd 2 kopopties",
+  desc = "2 kopopties, tussenkop vanaf 200 en streamer vanaf 306 woorden",
 })
 
 M._inspect_article_headline = inspect_article_headline

@@ -7,7 +7,7 @@ local review = ai._edition_review
 local original_system = vim.system
 local original_choice = ai._edition_mode_choice_async
 local original_variant_runner = ai._edition_variant_runner
-local callbacks, requested, workspace_calls = {}, {}, 0
+local callbacks, requested, workspace_calls, streamer_calls = {}, {}, 0, 0
 local defer_variants = false
 local origin = 'Originele kop\n\nOrigineel persbericht.'
 local rewritten = { '# Herschreven kop', '', '**REGIO - Een intro over het onderwerp.**', '' }
@@ -35,8 +35,12 @@ vim.system = function(command, opts, callback)
     error('splitsen startte een overbodige tussenherschrijving')
   elseif vim.tbl_contains(command, '--resolve-editions') then
     callback { code = 0, stdout = '{"editions":["B","SW"],"names":["De Brug","De Swollenaer"]}', stderr = '' }
-  elseif command[2] == 'tussenkopjes' or command[2] == 'streamer' then
-    error('definitieve krantversie startte een losse opmaakaanvraag')
+  elseif command[2] == 'tussenkopjes' then
+    error('definitieve krantversie kreeg een tweede tussenkop')
+  elseif command[2] == 'streamer' then
+    streamer_calls = streamer_calls + 1
+    assert(opts.stdin:find('**Onderwerp ', 1, true), 'streamer kreeg niet de definitieve krantversie')
+    callback { code = 0, stdout = 'Automatische streamer', stderr = '' }
   else
     callback { code = 0, stdout = '', stderr = '' }
   end
@@ -69,7 +73,7 @@ review._runner = function(_, action, payload, done)
   assert(not payload.expected_source:find('> ', 1, true), 'gedeelde tussenversie kreeg opmaak')
   local variants, markdown = {}, payload.markdown .. '\n\n## Editieversies\n'
   for _, code in ipairs(payload.editions) do
-    assert(not payload.variants[code]:match('\n>%s'), 'versie kreeg onverwacht een automatische streamer')
+    assert(payload.variants[code]:find('> Automatische streamer', 1, true), 'versie mist eigen streamer')
     assert(payload.variants[code]:find('**Onderwerp ' .. code .. '**', 1, true), 'versie mist eigen tussenkopje')
     table.insert(variants, { code = code, name = code, content = payload.variants[code], status = 'review' })
     markdown = markdown .. '\n### Editieversie ' .. code .. '\n\n' .. payload.variants[code] .. '\n'
@@ -83,7 +87,9 @@ ai.rewrite_article_buffer()
 drain(function() return workspace_calls == 1 end)
 assert(table.concat(requested, ',') == 'B,SW')
 assert(review._review_buffers[buf].B and review._review_buffers[buf].SW, 'reviewbuffers ontbreken')
-assert(not table.concat(vim.api.nvim_buf_get_lines(review._review_buffers[buf].B, 0, -1, false), '\n'):match('\n>%s'))
+assert(streamer_calls == 2, 'elke definitieve tekst moet één streamer krijgen')
+assert(table.concat(vim.api.nvim_buf_get_lines(review._review_buffers[buf].B, 0, -1, false), '\n')
+  :find('> Automatische streamer', 1, true))
 assert(#vim.api.nvim_tabpage_list_wins(0) == 1, 'krantversies openen niet in één volle-breedte-reviewvenster')
 review.close(buf, true)
 
@@ -101,6 +107,7 @@ local drained = false
 vim.schedule(function() drained = true end)
 drain(function() return drained end)
 assert(workspace_calls == 1 and not review._review_buffers[buf], 'gewijzigde bron kreeg toch late reviewversies')
+assert(streamer_calls == 2, 'gewijzigde bron startte nog streamer-AI')
 assert(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'):find('Nieuwere tekst van de redacteur.', 1, true))
 
 vim.system = original_system
