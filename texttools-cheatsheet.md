@@ -175,6 +175,11 @@ schatting: bijvoorbeeld “245/166 alinea’s, 60 agendapunten; verwijder nog on
 20 agendapunten”. Het is globaal: datumkoppen en scheidingsblokken tellen mee,
 maar teksthoogte niet. Er wordt niets vanzelf verwijderd.
 
+**Vandaag inplannen** — kies bij `<leader>aw` **Eerstvolgende vrije plek**.
+De tijd staat in het menu. Is er geen uur ruimte tot beide buurberichten,
+kies dan **Bekijk halfuurplekken** en selecteer zelf een tijd. Controleer bij
+meerdere kranten de tijd per editie en kies **Tijdstippen accepteren**.
+
 Embargo: bij de eerste import van een tekst met het losse woord `embargo` zet
 het programma automatisch een duidelijke `EMBARGO:`-regel boven
 `=== ARTIKEL ===`. Zolang die regel staat kan `<leader>aw` niet verzenden.

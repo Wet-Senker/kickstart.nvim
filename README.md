@@ -754,6 +754,21 @@ aparte keuze. Geldige bestaande krantvarianten werken ook na opnieuw openen.
 
 **112-detectie** — scoort tekst op signaalwoorden (politie, brandweer, ambulance, incident, etc.). De combinatie van minimaal één hulpdienst en één concreet incident krijgt één extra punt. Bij score ≥ 6 verschijnt een bevestigingsvraag. Bij "Ja": 112-template toegepast, `rubriek: 112` en `prio: 2` bovenaan gezet. Bij "Nee" blijft die keuze voor de huidige buffer staan en mag detectie na `<leader>ar` het template niet alsnog toepassen. De kop gebruikt via `pubble-places` de eerste bekende plaats uit de centrale verspreidingsgebiedentabel; zonder treffer wordt het `112:`.
 
+**Vandaag een vrije plek kiezen** — bij `<leader>aw` toont **Eerstvolgende
+vrije plek** het tijdstip vóór je kiest. De planner houdt minstens een uur
+afstand tot het vorige én het volgende bericht op die site. Past dat vandaag
+nergens, open dan **Bekijk halfuurplekken** en selecteer zelf een tijd.
+Bij meerdere kranten kun je per krant de tijd wijzigen en daarna
+**Tijdstippen accepteren** kiezen. Via **Datum aanpassen** kun je ook voor
+één site een andere vrije tijd kiezen. Geeft een site geen vrije plek meer,
+kies dan een andere datum.
+
+De planner zoekt vanaf 06.00 uur (op krantendagen 12.00 uur) tot 21.00 uur
+exclusief en minstens vijf minuten vooruit, ook na zeven berichten.
+Texttools controleert de gekozen plaatsen opnieuw voor verzending. Bij een
+verlopen of bezette plek kies je opnieuw via `<leader>aw`. Na verzending
+zie je per krant het geplande tijdstip.
+
 **Krantprioriteit vóór verzending** — `<leader>aw` toont in het
 publicatieplanningsmenu de automatisch gekozen prioriteit en de reden. De
 deterministische volgorde is: handmatige `prio:` wint; 112 krijgt 2;

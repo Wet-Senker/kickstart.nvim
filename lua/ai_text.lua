@@ -6706,7 +6706,19 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     return true
   end
 
+  -- Alleen expliciet gekozen vrije plekken krijgen de extra bezettingscontrole.
+  local today_gaps = {}
+  local function review_plan(dates, skipped)
+    return {
+      display_dates = dates, editions = resolved_editions,
+      today_gaps = next(today_gaps) and today_gaps or nil,
+      skip_newspaper_editions = skipped,
+      late_newspaper_decision = vim.b[buf].late_newspaper_decision,
+    }
+  end
+
   local function send_unpublished()
+    today_gaps = {}
     if not mark_web_unpublished() then
       discard_unpublished_temp()
       notifications.notify("Ongepubliceerd plaatsen mislukt: artikelgrens ontbreekt.", vim.log.levels.ERROR)
@@ -6784,6 +6796,9 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     if not dates_checked and (not resolved_publication or resolved_publication.text_date_check_required == true) then
       require('publication_dates').review(buf, temp_file, resolved_editions, display_dates or {}, function(action, transition, reviewed_dates)
         if reviewed_dates and not vim.deep_equal(reviewed_dates, display_dates or {}) then
+          for code in pairs(today_gaps) do
+            if reviewed_dates[code] ~= display_dates[code] then today_gaps[code] = nil end
+          end
           event_preparation_complete = false
         end
         display_dates = reviewed_dates or display_dates
@@ -6794,11 +6809,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           return
         end
         if action == 'edit' then
-          vim.b[buf].publication_review_state = {
-            display_dates = display_dates, editions = resolved_editions,
-            skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-            late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-          }
+          vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
           notify_workflow('Pas de genoemde passage aan, sla een krantvariant op met :w en druk daarna opnieuw <leader>aw op de bron. De gekozen planning blijft bewaard.', vim.log.levels.INFO,
             { buf = buf, attention = true })
         elseif action == 'dates' then
@@ -6853,6 +6864,9 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
       table.insert(cmd, "--display-dates")
       table.insert(cmd, vim.fn.json_encode(display_dates))
     end
+    if next(today_gaps) then
+      vim.list_extend(cmd, { '--today-gaps', vim.json.encode(today_gaps) })
+    end
     local web_status_reported = false
     local execute_send
     local standard_photo_processing = false
@@ -6863,13 +6877,24 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           result.stderr
         )
         if not web_status_reported then web_status_reported = M._notify_web_publication_result(buf, publication_status) end
+        local first_phase = publication_status and publication_status.phases[1]
+        if type(first_phase) == 'table' and first_phase.name == 'planning' and first_phase.status == 'failed' then
+          finish_attempt()
+          vim.b[buf].publication_in_progress = false
+          vim.b[buf].publication_review_state = nil
+          vim.b[buf].event_review_state = nil
+          if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
+          discard_unpublished_temp()
+          notifications.notify((first_phase.detail or 'Kies de planning opnieuw.') .. ' Druk opnieuw op <leader>aw.', vim.log.levels.WARN)
+          return
+        end
         if publication_status and publication_status.mode == 'needs_newspaper_deadline' then
           finish_attempt()
           vim.b[buf].publication_in_progress = false
           if vim.fn.filereadable(temp_file) == 1 then
             if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
           end
-          local planning = { display_dates = display_dates, editions = resolved_editions }
+          local planning = review_plan(display_dates)
           discard_unpublished_temp()
           M._resume_newspaper_deadline_review(buf, publication_status, planning, function(ready, err)
             if ready then
@@ -6889,11 +6914,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             -- maar overschrijf nooit een bewerking tijdens de voorbereiding.
             if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
           end
-          vim.b[buf].publication_review_state = {
-            display_dates = display_dates, editions = resolved_editions,
-            skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-            late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-          }
+          vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
           discard_unpublished_temp()
           notifications.notify('Tekst of publicatiedatum vereist opnieuw controle; er is niets verzonden. Start opnieuw met <leader>aw.', vim.log.levels.WARN)
           return
@@ -6932,12 +6953,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           -- nodig had. Dezelfde publication_review_state die de event- en
           -- kranttijdvoorbereiding hierboven al gebruiken laat de herstart die
           -- keuzes herkennen en direct doorgaan naar _do_pubble_send.
-          vim.b[buf].publication_review_state = {
-            display_dates = display_dates,
-            editions = resolved_editions,
-            skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-            late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-          }
+          vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
           if vim.fn.filereadable(temp_file) == 1 then
             if not publication_recovery.restore(buf, temp_file, send_input_tick, false) then return end
           end
@@ -7357,11 +7373,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
             end
             if timing_prepared then
               vim.b[buf].publication_in_progress = false
-              vim.b[buf].publication_review_state = {
-                display_dates = display_dates,
-                editions = resolved_editions,
-                late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-              }
+              vim.b[buf].publication_review_state = review_plan(display_dates)
               discard_unpublished_temp()
               notify_workflow(
                 timing_problem or review_message or ("Controleer de aparte kranttekst bij ## Kranttijdsversies; "
@@ -7384,11 +7396,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         event_prepare(buf, temp_file, display_dates, resolved_editions, function(ok, err, prepared)
           vim.b[buf].publication_in_progress = false
           if ok and prepared then
-            vim.b[buf].publication_review_state = {
-              display_dates = display_dates, editions = resolved_editions,
-              skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-              late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-            }
+            vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
             notify_workflow('De volledige dagreminder staat klaar, inclusief uit-tips en afsluiting. Controleer de tekst en druk daarna opnieuw <leader>aw.',
               vim.log.levels.INFO, { buf = buf, attention = true })
           else
@@ -7444,12 +7452,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           end
           if timing_problem then
             vim.b[buf].publication_in_progress = false
-            vim.b[buf].publication_review_state = {
-              display_dates = display_dates,
-              editions = resolved_editions,
-              skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-              late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-            }
+            vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
             discard_unpublished_temp()
             notify_workflow(timing_problem, vim.log.levels.WARN, { buf = buf, attention = true })
             return
@@ -7458,12 +7461,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           local function finish_preparation(event_prepared)
             if timing_prepared or event_prepared then
               vim.b[buf].publication_in_progress = false
-              vim.b[buf].publication_review_state = {
-                display_dates = display_dates,
-                editions = resolved_editions,
-                skip_newspaper_editions = vim.b[buf].skip_newspaper_editions,
-                late_newspaper_decision = vim.b[buf].late_newspaper_decision,
-              }
+              vim.b[buf].publication_review_state = review_plan(display_dates, vim.b[buf].skip_newspaper_editions)
               discard_unpublished_temp()
               local what
               if timing_prepared and event_prepared then
@@ -7540,6 +7538,7 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     editie = table.concat(resolved_editions, ", ")
     vim.b[buf].skip_newspaper_editions = review_state.skip_newspaper_editions
     vim.b[buf].late_newspaper_decision = review_state.late_newspaper_decision
+    today_gaps = review_state.today_gaps or {}
     _do_pubble_send(review_state.display_dates or {}, true)
     return
   end
@@ -7975,6 +7974,31 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
         end)
       end
 
+      local slots = require('publication_slots')
+      local function current_slot_choice()
+        if not vim.api.nvim_buf_is_valid(buf)
+            or vim.b[buf].publication_planning_pending ~= planning_generation then return false end
+        if require('buffer_revision').matches(buf, staged_input_tick) then return true end
+        finish_planning('cancelled')
+        discard_unpublished_temp()
+        notify_workflow('Artikel gewijzigd tijdens de tijdkeuze. Druk opnieuw op <leader>aw.', vim.log.levels.WARN)
+        return false
+      end
+
+      local function choose_slots(offer, accept, back)
+        if not current_slot_choice() then return end
+        offer.choose(buf, function(dates, gaps)
+          if not current_slot_choice() then return end
+          if not dates then
+            finish_planning('cancelled')
+            discard_unpublished_temp()
+            notify_workflow('Verzending geannuleerd.', vim.log.levels.INFO)
+            return
+          end
+          accept(dates, gaps)
+        end, function() if current_slot_choice() then back() end end)
+      end
+
       local function ask_edition(idx)
         if idx > #edition_codes then
           send_published(display_dates)
@@ -7986,6 +8010,11 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
 
         local function show_week(week_offset)
           local items, item_values, base = build_week_items(info, week_offset)
+          local offer = week_offset == 0 and has_data and slots.offer({ code }, sched_data, editie_namen, true)
+          if offer then
+            table.insert(items, 1, offer.label)
+            table.insert(item_values, 1, '__today__')
+          end
           if week_offset > 0 then
             table.insert(items, "← Vorige week")
             table.insert(item_values, "__prev__")
@@ -8012,8 +8041,19 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
               notify_workflow("Verzending geannuleerd.", vim.log.levels.INFO)
               return
             end
-            local value = choice_idx and item_values[choice_idx] or "direct"
-            if value == "__next__" then
+            if next(today_gaps) and not current_slot_choice() then return end
+            local value = item_values[choice_idx or (vim.fn.index(items, choice) + 1)]
+            if not value then
+              finish_planning('cancelled')
+              discard_unpublished_temp()
+              return
+            elseif value == '__today__' then
+              choose_slots(offer, function(dates, gaps)
+                display_dates[code], today_gaps[code] = dates[code], gaps[code]
+                if idx == #edition_codes then finish_planning('adjusted_dates') end
+                ask_edition(idx + 1)
+              end, function() show_week(0) end)
+            elseif value == "__next__" then
               show_week(week_offset + 1)
             elseif value == "__prev__" then
               show_week(week_offset - 1)
@@ -8110,35 +8150,41 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           table.insert(prompt_lines, "  " .. entry)
         end
       end
-      vim.ui.select({
-        accept_label,
-        adjust_label,
-        "Direct plaatsen",
-        priority_label,
-        unpublished_label,
-      }, {
-        prompt = table.concat(prompt_lines, "\n"),
-        source_buf = buf,
-      }, function(choice)
-        if choice == nil then
-          finish_planning("cancelled")
-          discard_unpublished_temp()
-          notify_workflow("Verzending geannuleerd.", vim.log.levels.INFO)
-        elseif choice == accept_label then
-          finish_planning("recommended_dates")
-          send_published(recommended)
-        elseif choice == adjust_label then
-          ask_edition(1)
-        elseif choice == priority_label then
-          choose_priority_and_restart()
-        elseif choice == unpublished_label then
-          finish_planning("unpublished")
-          send_unpublished()
-        else
-          finish_planning("direct")
-          send_published({})
-        end
-      end)
+      local offer = has_data and slots.offer(edition_codes, sched_data, editie_namen)
+      local items = { accept_label, adjust_label, "Direct plaatsen", priority_label, unpublished_label }
+      if offer then table.insert(items, 2, offer.label) end
+      local function show_summary()
+        vim.ui.select(items, {
+          prompt = table.concat(prompt_lines, "\n"),
+          source_buf = buf,
+        }, function(choice)
+          if choice == nil then
+            finish_planning("cancelled")
+            discard_unpublished_temp()
+            notify_workflow("Verzending geannuleerd.", vim.log.levels.INFO)
+          elseif choice == accept_label then
+            finish_planning("recommended_dates")
+            send_published(recommended)
+          elseif offer and choice == offer.label then
+            choose_slots(offer, function(dates, gaps)
+              today_gaps = gaps
+              finish_planning('today_slots')
+              send_published(dates)
+            end, show_summary)
+          elseif choice == adjust_label then
+            ask_edition(1)
+          elseif choice == priority_label then
+            choose_priority_and_restart()
+          elseif choice == unpublished_label then
+            finish_planning("unpublished")
+            send_unpublished()
+          elseif choice == "Direct plaatsen" then
+            finish_planning("direct")
+            send_published({})
+          end
+        end)
+      end
+      show_summary()
     end)
       end, 'Publicatieplanning · Ophalen', buf)
       end
