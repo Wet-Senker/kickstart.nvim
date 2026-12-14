@@ -31,4 +31,10 @@ for _, multiple in ipairs { false, true } do
   assert(message:find('Herhaal tot', 1, true) and message:find('Uitgesloten datums controleren', 1, true))
   assert(message:find('tabblad Herhaling in Pubble', 1, true))
 end
+
+local message = ai._calendar_notice({
+  '---', 'calendar:', '  event_candidate: true', '  calendar_ready: false',
+  '  missing_event_fields:', '  - schedule_mode', '---',
+})
+assert(message:find('afzonderlijk item per openingsdag', 1, true))
 print 'calendar schedule: OK'

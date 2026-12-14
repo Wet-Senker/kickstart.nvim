@@ -4218,7 +4218,7 @@ local function build_calendar_section_lines(lines)
     city = "Stad (`Stad: ...`)",
     calendar_body = "agendatekst (na een lege regel onder de velden)",
     recurrence_until = "Herhaal tot (`Herhaal tot: YYYY-MM-DD`)",
-    schedule_mode = "Openingsschema (vul Herhaling, Dagen en Herhaal tot in)",
+    schedule_mode = "Openingsschema (gebruik Herhaling bij gelijke tijden en losse items bij wisselende tijden)",
     recurrence_exclusions_note = "Uitsluitingen (vul Uitgesloten datums in en verwijder Uitsluitingen controleren)",
   }
 
@@ -4347,12 +4347,14 @@ local function calendar_notice(meta_lines)
   }
   local details = {}
   local needs_opening_schedule = false
+  local needs_schedule_choice = false
   for index, item in ipairs(items) do
     local missing, seen = {}, {}
     local raw = item.missing_event_fields
     if type(raw) == 'string' then raw = { raw } end
     for _, field in ipairs(type(raw) == 'table' and raw or {}) do
       if field == 'schedule_mode' or field == 'recurrence_until' then needs_opening_schedule = true end
+      if field == 'schedule_mode' then needs_schedule_choice = true end
       local label = labels[field] or field
       if not seen[label] then missing[#missing + 1] = label; seen[label] = true end
     end
@@ -4369,8 +4371,11 @@ local function calendar_notice(meta_lines)
   local message = 'Kalendergegevens toegevoegd.'
   if #details > 0 then
     local hint = missing_fields and ' Vul aan bij ## Kalender.' or ' Controleer ## Kalender.'
+    if needs_schedule_choice then
+      hint = hint .. ' Gebruik bij wisselende tijden een afzonderlijk item per openingsdag.'
+    end
     if needs_opening_schedule then
-      hint = hint .. ' Regel je dit in de browser, vul dan het tabblad Herhaling in Pubble aan.'
+      hint = hint .. ' Regel je een herhaling in de browser, vul dan het tabblad Herhaling in Pubble aan.'
     end
     return message .. ' LET OP: ' .. table.concat(details, ' ') .. hint, vim.log.levels.WARN
   end
@@ -4569,7 +4574,7 @@ local function write_calendar_section(buf, meta_lines, explicit_request, task_sc
     }, function(data)
     if not data or data.status ~= 'applied' then
       if data and data.status == 'conflict' then
-        notifications.notify('Kalenderblok is intussen bewerkt. Je wijzigingen zijn behouden; gebruik <leader>ac alleen als je opnieuw wilt genereren.',
+        notifications.notify(data.message or 'Kalenderblok is intussen bewerkt. Je wijzigingen zijn behouden; gebruik <leader>ac alleen als je opnieuw wilt genereren.',
           vim.log.levels.WARN, { buf = buf })
       end
       if task_scope then notifications.task_result('not_applied', task_scope) end
