@@ -1,17 +1,26 @@
 local M = {}
 
-local function archive_root()
-  local configured = vim.env.TEXTTOOLS_ARCHIVE_DIR
-  if configured and vim.trim(configured) ~= "" then
-    return vim.fn.expand(configured)
+local function with_archive_root(callback)
+  local python = require("texttools_commands").bin("python")
+  local notify = require("texttools_notify").notify
+  local started, err = pcall(vim.system,
+    { python, "-m", "texttools.pubble_archive", "--root", "--json" },
+    { text = true, timeout = 5000 }, vim.schedule_wrap(function(result)
+      if result.code ~= 0 then
+        local message = vim.trim(result.stderr or "")
+        notify(message ~= "" and message or "Pubble Archief is niet beschikbaar.", vim.log.levels.ERROR)
+        return
+      end
+      local ok, data = pcall(vim.json.decode, result.stdout or "")
+      if not ok or type(data) ~= "table" or type(data.path) ~= "string" or data.path == "" then
+        notify("Texttools gaf geen geldig archiefpad terug.", vim.log.levels.ERROR)
+        return
+      end
+      callback(data.path)
+    end))
+  if not started then
+    notify("Texttools kon niet worden gestart. " .. tostring(err), vim.log.levels.ERROR)
   end
-  return vim.fn.expand("~/Documents/Pubble Archief")
-end
-
-local function ensure_root()
-  local root = archive_root()
-  vim.fn.mkdir(root, "p")
-  return root
 end
 
 -- Alle .md's onder het archief, nieuwste bestand eerst (op mtime). Bewust op
@@ -44,8 +53,7 @@ local function archive_markdown_files(root)
 end
 M._archive_markdown_files = archive_markdown_files
 
-function M.find_articles()
-  local root = ensure_root()
+local function find_articles(root)
   local pickers = require("telescope.pickers")
   local finders = require("telescope.finders")
   local conf = require("telescope.config").values
@@ -65,12 +73,18 @@ function M.find_articles()
   }):find()
 end
 
+function M.find_articles()
+  with_archive_root(find_articles)
+end
+
 function M.search_contents()
-  require("telescope.builtin").live_grep {
-    cwd = ensure_root(),
-    prompt_title = "Pubble-archief · inhoud",
-    glob_pattern = "*.md",
-  }
+  with_archive_root(function(root)
+    require("telescope.builtin").live_grep {
+      cwd = root,
+      prompt_title = "Pubble-archief · inhoud",
+      glob_pattern = "*.md",
+    }
+  end)
 end
 
 function M.setup()
