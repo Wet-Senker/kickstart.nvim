@@ -135,4 +135,34 @@ assert(not resume(buf, 4, function(target)
   vim.api.nvim_buf_set_lines(target, -1, -1, false, { 'Nieuwe tekst.' })
 end), 'oude webtekstkeuze toegepast op nieuwe bron')
 
+local period_status = vim.deepcopy(status)
+period_status.newspaper_deadline_review.period_choice = {
+  start_date = '2027-01-27', end_date = '2027-05-23', editions = { 'B' },
+}
+local dialog = require('user_dialog')
+local old_select = dialog.select
+local selected_callback
+dialog.select = function(items, _, callback)
+  assert(items[1].key == 'opening' and items[2].key == 'looptijd')
+  selected_callback = function() callback(items[2]) end
+end
+buf = fresh()
+ready = nil
+ai._resume_newspaper_deadline_review(buf, period_status, planning, function(value) ready = value end)
+assert(ready == nil, 'verzending liep door vóór de periodekeuze')
+selected_callback()
+assert(ready == true and vim.deep_equal(vim.b[buf].publication_review_state, planning))
+text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+assert(text:find('plaatsingsgrens: looptijd', 1, true))
+assert(text:find('Bestaande beoordeelde krantvariant.', 1, true))
+
+buf = fresh()
+ready = nil
+ai._resume_newspaper_deadline_review(buf, period_status, planning, function(value) ready = value end)
+vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'Later aangepaste tekst.' })
+selected_callback()
+assert(ready == false and vim.b[buf].publication_review_state == nil)
+assert(not table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'):find('plaatsingsgrens:'))
+dialog.select = old_select
+
 print 'newspaper deadline reentry: OK'

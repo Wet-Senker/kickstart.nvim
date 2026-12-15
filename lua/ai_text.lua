@@ -1968,6 +1968,34 @@ local function set_priority_control(buf, priority)
 end
 M._set_priority_control = set_priority_control
 
+function M._review_working_title_period(buf, period, done)
+  local revision = require('buffer_revision').capture(buf)
+  local choices = {
+    { key = "opening", label = "Vóór de opening (" .. period.start_date .. ")" },
+    { key = "looptijd", label = "Tijdens de looptijd (t/m " .. period.end_date .. ")" },
+  }
+  require('user_dialog').select(choices, {
+    prompt = "Welke datum bepaalt de uiterste krantweek?",
+    source_buf = buf,
+    format_item = function(choice) return choice.label end,
+  }, function(choice)
+    if not choice or not require('buffer_revision').matches(buf, revision) then
+      done(false)
+      return
+    end
+    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    local fm, controls, body, sections, has_boundary = split_article_parts(lines)
+    local new_controls = { "plaatsingsgrens: " .. choice.key }
+    for _, line in ipairs(controls) do
+      if not vim.trim(line):lower():match("^plaatsingsgrens%s*:") then table.insert(new_controls, line) end
+    end
+    vim.api.nvim_buf_set_lines(
+      buf, 0, -1, false, reassemble_article(fm, new_controls, body, sections, has_boundary)
+    )
+    done(true)
+  end)
+end
+
 --- Vat "B 22-09, SW 22-09, ST 22-09, Z 23-09" samen tot "B, SW, ST 22-09 · Z 23-09".
 ---
 --- De datums stonden in de promptregel van de planningsdialoog, samen met de
@@ -5952,6 +5980,13 @@ M._review_late_newspapers = review_late_newspapers
 -- reeds gemaakte tijdsversies; alleen de nog ontbrekende krantkeuze komt erbij.
 function M._resume_newspaper_deadline_review(buf, status, planning, done)
   local review = type(status) == 'table' and status.newspaper_deadline_review or nil
+  if type(review) == 'table' and review.period_choice then
+    M._review_working_title_period(buf, review.period_choice, function(ready)
+      if ready then vim.b[buf].publication_review_state = vim.deepcopy(planning) end
+      done(ready)
+    end)
+    return
+  end
   if type(review) ~= 'table' or type(review.late_editions) ~= 'table'
       or #review.late_editions == 0 then
     done(false, 'De krantdeadlinecontrole gaf geen geldig beslisplan terug.')
@@ -7956,9 +7991,9 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
           format_item = function(value)
             local labels = {
               [1] = "moet mee",
-              [2] = "mag mee",
-              [3] = "rest",
-              [4] = "nood",
+              [2] = "graag",
+              [3] = "mag",
+              [4] = "rest",
             }
             return tostring(value) .. " — " .. labels[value]
           end,
@@ -8193,10 +8228,16 @@ function M.pubble_send(target_buf, calendar_reconciled, agenda_reviewed)
     end)
       end, 'Publicatieplanning · Ophalen', buf)
       end
+      local deadline_review = resolved.newspaper_deadline_review
       if resolved_web_only then
         after_deadline_review(true)
+      elseif deadline_review and deadline_review.period_choice then
+        M._review_working_title_period(buf, deadline_review.period_choice, function(confirmed)
+          discard_unpublished_temp()
+          if confirmed then notifications.schedule(function() M.pubble_send(buf) end) end
+        end)
       else
-        review_late_newspapers(buf, resolved.newspaper_deadline_review, after_deadline_review)
+        review_late_newspapers(buf, deadline_review, after_deadline_review)
       end
     end)
     end,
@@ -10079,9 +10120,11 @@ local help_categories = {
     prompt = "Publicatieplanning invoegen:",
     items = {
       { label = "Prioriteit 1 — moet mee", insert = "prio: 1" },
-      { label = "Prioriteit 2 — mag mee", insert = "prio: 2" },
-      { label = "Prioriteit 3 — rest (standaard)", insert = "prio: 3" },
-      { label = "Prioriteit 4 — nood", insert = "prio: 4" },
+      { label = "Prioriteit 2 — graag", insert = "prio: 2" },
+      { label = "Prioriteit 3 — mag", insert = "prio: 3" },
+      { label = "Prioriteit 4 — rest", insert = "prio: 4" },
+      { label = "Krantdeadline vóór de opening", insert = "plaatsingsgrens: opening" },
+      { label = "Krantdeadline aan het eind van de looptijd", insert = "plaatsingsgrens: looptijd" },
       { label = "Uiterste publicatieweek — x betekent geen deadline", insert = "week: " },
     },
   },
@@ -10122,6 +10165,7 @@ local help_categories = {
       { label = "Rubriektemplate handmatig kiezen (<leader>kt)", action = function() require("krant").menu() end },
       { label = "Planning Raadspraat/Ondernemen (<leader>kp)", action = function() vim.cmd("RubriekPlanning") end },
       { label = "Aanstaande krant op vaste pagina’s zoeken (<leader>ks)", action = function() require("newspaper_page_search").menu() end },
+      { label = "Ingezonden berichten redigeren (<leader>ki)", action = function() require("submitted_articles").menu() end },
       { label = "Papieren agendapagina voorbereiden (<leader>ka)", action = function() require("agenda_page").prepare() end },
       { label = "Agendapagina omvang meten (<leader>km)", action = function() require("agenda_page").measure() end },
       { label = "Meestgelezen weekoverzicht (<leader>kv)", action = function() require("weekly_most_read").run() end },

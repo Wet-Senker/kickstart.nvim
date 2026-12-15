@@ -18,6 +18,7 @@ function M.open_urls(urls, opts)
   if is_macos == nil then is_macos = vim.fn.has 'mac' == 1 end
   if is_macos then
     local command = { '/usr/bin/open', '-g' }
+    if opts.bundle_id then vim.list_extend(command, { '-b', opts.bundle_id }) end
     vim.list_extend(command, urls)
     local ok, process_or_error = pcall(notifications.system, command, { text = true }, function(result)
       if result.code ~= 0 then notify_error(result.stderr or result.stdout) end

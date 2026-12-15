@@ -16,6 +16,12 @@ assert(browser.open_urls({ 'https://example.test/a', 'https://example.test/b' },
 assert(command[1] == '/usr/bin/open' and command[2] == '-g')
 assert(command[3] == 'https://example.test/a')
 assert(command[4] == 'https://example.test/b')
+assert(browser.open_urls({ 'https://example.test/controle' }, {
+  is_macos = true, bundle_id = 'com.google.Chrome',
+}))
+assert(vim.deep_equal(command, {
+  '/usr/bin/open', '-g', '-b', 'com.google.Chrome', 'https://example.test/controle',
+}))
 
 local opened = {}
 local pending
