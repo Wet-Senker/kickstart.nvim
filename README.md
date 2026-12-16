@@ -273,6 +273,7 @@ Details: [schrijfprofielen](/Users/nickdevries/workspace/texttools/docs/schrijfp
 | `<leader>kt` | Handmatig rubriektemplate kiezen, inclusief Raadspraat, Ondernemen in Kampen en Kamper Kiek. |
 | `<leader>kq` | Quicktemplate Advanced veilig lokaal starten en in de browser openen; editie kiezen en Pubble-artikelen verversen gebeurt daar. |
 | `<leader>kp` | Rubriekplanning: reminders en planningsoverzichten voor Raadspraat en Ondernemen in Kampen. |
+| `<leader>kb` / `:Krantplank` | Opent de krantplank in Chrome. Houd Neovim open en gebruik het nieuwste tabblad. Paginakoppeling in Pubble vraagt bevestiging. |
 | `<leader>ks` / `:KrantPaginaZoek` | Beoordeelt uitsluitend de aanstaande De Brug-kranteditie op kandidaten voor Ondernemen in Kampen en Gemeentenieuws. Toont sterke/mogelijke voorstellen met reden; wijzigt niets in Pubble. |
 | `<leader>ka` | Ruwe papieren agendapagina structureren en gewone items redigeren; daarna zelf de tekst controleren. |
 | `<leader>km` / `:AgendaPaginaOmvang` | Tel de actuele agendablokken tegen ongeveer 166 alinea’s en schat hoeveel agendapunten nog weg moeten. Alleen-lezen, zonder AI. |
