@@ -18,6 +18,9 @@ local lines = { 'e: B, SW, ST, K', 'agenda: nee', '', '=== ARTIKEL ===', '',
   'Ov-staking gaat niet door', '', 'REGIO - De aangekondigde ov-staking gaat niet door.' }
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 vim.fn.writefile(lines, source)
+local notice = require('editorial_notice')
+notice.show(buf, 'Privéadvies over wederhoor', function(current) return {}, {}, current, {} end)
+assert(#vim.api.nvim_buf_get_extmarks(buf, notice.ns, 0, -1, {}) == 1)
 -- Zowel een reeds beoordeelde krantvariant als een hervatting gebruikt deze
 -- bewaarde planning. Direct plaatsen levert hier bewust een lege mapping.
 vim.b[buf].publication_review_state = {
@@ -45,6 +48,8 @@ vim.system = function(command, options, done)
     return {}
   end
   assert(command[1]:match('pubble%-send$') and vim.tbl_contains(command, '--create'), 'onverwachte externe call')
+  assert(not table.concat(vim.fn.readfile(command[2]), '\n'):find('Privéadvies', 1, true),
+    'redactionele attentie kwam in de publicatie-invoer')
   sends = sends + 1
   if sends == 1 then
     assert(not vim.tbl_contains(command, '--display-dates'), 'directe plaatsing kreeg een gegokte datum')

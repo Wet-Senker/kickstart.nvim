@@ -27,6 +27,7 @@ local result = {
     manual(flagged, 'regio', 'De overhandiging was in Oosterwolde.'),
     manual(rejected, 'opinie', 'Brief aan de redactie.'),
     manual(approved, 'regio', 'De locatie vraagt controle.'),
+    manual({ article_id = 10, headline = 'Sneeuw in Kampen' }, 'foto', 'Alleen een bijschrift.'),
     { article = partial, status = 'onvolledig', stage = 'Webtekst en auteur',
       completed = { 'krant' }, editor_url = 'https://redactie.example/articles/internet/91',
       reason = 'Teruggelezen webbericht wijkt af van het voorstel bij: artikeltekst.' },
@@ -76,6 +77,8 @@ local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
 assert(text:find('Verspreidingsgebied controleren', 1, true))
 assert(text:find('De overhandiging was in Oosterwolde.', 1, true))
 assert(text:find('De oorspronkelijke inzending.', 1, true))
+assert(text:find('AANDACHT VEREIST · Ingezonden brief of opinie', 1, true))
+assert(text:find('AANDACHT VEREIST · Ingezonden foto', 1, true))
 assert(text:find('Deels verwerkt · Webtekst en auteur', 1, true))
 assert(text:find('Website verwerkt', 1, true))
 assert(text:find('Krantplanning · z - Evenement', 1, true))

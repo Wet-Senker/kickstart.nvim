@@ -147,8 +147,13 @@ for _, mode in ipairs { 1, 2 } do
     assert(commands[1]:find(prompt, 1, true), 'verkeerd herschrijfcommando')
     if mode == 1 then assert(commands[1]:find('B,SW', 1, true)) end
     assert(inputs[1] == 'Originele kop\n\nOriginele body.', 'rewrite kreeg niet het origineel')
-    result_callback { code = 0, stdout = '# Nieuwe kop\n\nNieuwe body.', stderr = '' }
+    assert(commands[1]:find('--editorial-notice', 1, true))
+    result_callback { code = 0, stdout = '# Nieuwe kop\n\nNieuwe body.',
+      stderr = '{"editorial_notice":"Overweeg wederhoor."}\n' }
     assert(vim.wait(1000, function() return metadata_calls == 1 end, 20), 'post-rewriteflow startte niet')
+    local marks = vim.api.nvim_buf_get_extmarks(target, require('editorial_notice').ns, 0, -1, { details = true })
+    assert(#marks == 1 and marks[1][4].virt_lines[2][1][1] == 'Overweeg wederhoor.')
+    assert(not table.concat(vim.api.nvim_buf_get_lines(target, 0, -1, false)):find('wederhoor'))
     assert(resolve_count == 2, 'rewrite controleerde de bestemming niet opnieuw')
     assert(#variants == 0, 'algemeen startte variantgeneratie')
     assert(table.concat(vim.api.nvim_buf_get_lines(target, 0, -1, false), '\n'):find('Nieuwe body.', 1, true))

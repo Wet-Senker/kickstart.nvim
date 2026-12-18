@@ -52,8 +52,8 @@ local function open_buffer(lines)
 end
 
 local review_labels = {
-  foto = 'Ingezonden foto',
-  opinie = 'Opinie of lezersbrief',
+  foto = 'AANDACHT VEREIST · Ingezonden foto',
+  opinie = 'AANDACHT VEREIST · Ingezonden brief of opinie',
   regio = 'Verspreidingsgebied controleren',
 }
 local status_labels = { verwerkt = 'Verwerkt', onvolledig = 'Deels verwerkt', overgeslagen = 'Overgeslagen' }

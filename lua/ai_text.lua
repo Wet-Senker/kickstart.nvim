@@ -2927,9 +2927,11 @@ M._edition_variant_runner = function(buf, code, source, done, task)
   if task and (task.edit_mode == 'preserve' or task.edit_mode == 'auto') then
     vim.list_extend(command, { '--edit-mode', task.edit_mode })
   end
-  table.insert(command, '--quote-review-json')
+  vim.list_extend(command, { '--quote-review-json', '--editorial-notice' })
+  local notice
   local function receive(result)
     notifications.schedule(function()
+      notice = require('editorial_notice').read(result.stderr) or notice
       if require('quote_review').handle(result, { buf = buf, source = source, label = 'Krant ' .. code,
         is_current = function() return vim.api.nvim_buf_is_valid(buf)
           and vim.b[buf].editorial_rewrite_generation == review_generation
@@ -2951,7 +2953,7 @@ M._edition_variant_runner = function(buf, code, source, done, task)
         done(false, nil, "AI-uitvoer heeft geen geldige kop, intro en body")
         return
       end
-      done(true, variant, nil)
+      done(true, variant, nil, false, notice)
     end)
   end
   ai_system(
@@ -2979,7 +2981,7 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
   -- goedkeuring. Een aparte buffer per krant zou alleen zin hebben voor een
   -- afwijkende Facebook-, LinkedIn- of Kalendertekst, en juist die wijkt binnen
   -- zo'n groep niet af: het is immers hetzelfde verhaal voor hetzelfde gebied.
-  local results, errors = {}, {}
+  local results, errors, notices = {}, {}, {}
   local remaining = #tasks
   local function format_variant(variant, done)
     if not vim.api.nvim_buf_is_valid(buf)
@@ -2999,11 +3001,20 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
       general_content, function(applied, _, fallback_task)
       if applied then
         mark_ai_rewrite_completed(buf)
+        for _, target in ipairs(edition_review.review_targets(buf)) do
+          local variant = vim.b[target.buf].edition_variant
+          local message = notices[target.code]
+          for _, code in ipairs(variant.editions or {}) do
+            message = message or notices[code]
+          end
+          require('editorial_notice').show(target.buf, message, split_article_parts)
+        end
       elseif fallback_task and general_content == nil then
         -- De kern heeft de aanvullende taak bepaald; de client voert haar uit.
         fallback_task.seo_context = seo_context
         fallback_task.edit_mode = edit_mode
-        M._edition_variant_runner(buf, fallback_task.code, origin, function(ok, general, err)
+        M._edition_variant_runner(buf, fallback_task.code, origin, function(ok, general, err, _, notice)
+          for _, code in ipairs(fallback_task.editions or { fallback_task.code }) do notices[code] = notice end
           if not ok or not general then
             notify_workflow(
               "Algemene krantversie na afgewezen lokale invalshoek mislukt: "
@@ -3050,7 +3061,8 @@ local function generate_edition_versions(buf, source, origin, codes, names, task
     local variant_task = vim.tbl_extend("force", {}, task)
     variant_task.seo_context = seo_context
     variant_task.edit_mode = edit_mode
-    M._edition_variant_runner(buf, code, origin, function(ok, variant, err, declined)
+    M._edition_variant_runner(buf, code, origin, function(ok, variant, err, declined, notice)
+      for _, edition in ipairs(task.editions or { code }) do notices[edition] = notice end
       if not ok then finish_variant(false, nil, err); return end
       if declined then finish_variant(true, nil, nil, true); return end
       format_variant(variant, function(formatted) finish_variant(true, formatted) end)
@@ -3442,12 +3454,14 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
   end
   local function run_rewrite()
   if not source_body_unchanged() then return end
+  local notice
   local function receive_rewrite(result)
     notifications.schedule(function()
       -- De importbuffer kan tijdens de AI-call door een templatekeuze, vensteractie
       -- of handmatig sluiten verdwijnen. Een laat resultaat heeft dan geen doel.
       if not vim.api.nvim_buf_is_valid(buf) then return end
       if not source_body_unchanged() then return end
+      notice = require('editorial_notice').read(result.stderr) or notice
       if require('quote_review').handle(result, { buf = buf, source = input,
         is_current = function() return vim.api.nvim_buf_is_valid(buf)
           and vim.b[buf].editorial_rewrite_generation == generation
@@ -3543,6 +3557,7 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
       else
         vim.b[buf].send_ai_rewrite_completed = false
       end
+      require('editorial_notice').show(buf, notice, split_article_parts)
       M._post_full_article_rewrite({
         buf = buf,
         document = rewritten_str,
@@ -3571,7 +3586,7 @@ function M.rewrite_article_buffer(force_general, calendar_reconciled)
     vim.list_extend(rewrite_cmd, rewrite_args)
     append_seo_context(rewrite_cmd, seo_context)
     vim.list_extend(rewrite_cmd, { '--edit-mode', edit_mode })
-    table.insert(rewrite_cmd, '--quote-review-json')
+    vim.list_extend(rewrite_cmd, { '--quote-review-json', '--editorial-notice' })
     append_reference_date(rewrite_cmd, buf)
     ai_system(rewrite_cmd, { text = true, stdin = input }, receive_rewrite, "AI · Herschrijven", buf)
   end
@@ -9283,12 +9298,12 @@ function M.journalistic_neutralize(attribution_source)
       and editorial_body_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) == vim.trim(source_body)
       and vim.b[buf].an_request_generation == generation
   end
-  local function apply(new_body, reviewed)
+  local function apply(new_body, reviewed, notice)
     if not is_current() then return end
     -- Een lopende importcontrole beoordeelt nog de oorspronkelijke tekst.
     -- Pas AN daarna toe, zodat de nacontrole die beoordeling kan overnemen.
     if vim.b[buf].pubble_duplicate_check_running == true then
-      M._pending_duplicate_neutralizations[buf] = function() apply(new_body, reviewed) end
+      M._pending_duplicate_neutralizations[buf] = function() apply(new_body, reviewed, notice) end
       return
     end
     -- Buiten de artikeltekst bezit deze taak niets: lees de nieuwste kopdata
@@ -9298,6 +9313,7 @@ function M.journalistic_neutralize(attribution_source)
     local current_fm, current_ctrl, _, current_sections, boundary = split_article_parts(current_lines)
     local new_lines = reassemble_article(current_fm, current_ctrl, new_body, current_sections, boundary)
     require('article_notices').replace_content(buf, new_lines)
+    require('editorial_notice').show(buf, notice, split_article_parts)
     M._post_full_article_rewrite({
       buf = buf, document = table.concat(new_lines, '\n'),
       body = table.concat(new_body, '\n'), controls = current_ctrl, original_content = original_content,
@@ -9372,11 +9388,11 @@ function M.journalistic_neutralize(attribution_source)
           end)
         elseif report.status == 'needs_review' then
           review.open({ source_buf = buf, original = body, report = report,
-            is_current = is_current, on_accept = function(new_body) apply(new_body, true) end })
+            is_current = is_current, on_accept = function(new_body) apply(new_body, true, report.editorial_notice) end })
           notify_workflow('Controleer het AN-voorstel. Enter neemt de rechtertekst over, q behoudt het origineel.',
             vim.log.levels.INFO, { buf = buf, task_outcome = 'not_applied' })
         else
-          apply(vim.split(vim.trim(report.article), '\n', { plain = true }), false)
+          apply(vim.split(vim.trim(report.article), '\n', { plain = true }), false, report.editorial_notice)
         end
       end)
     end,

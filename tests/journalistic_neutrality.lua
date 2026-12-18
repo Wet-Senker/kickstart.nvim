@@ -26,10 +26,10 @@ end
 
 vim.notify = function() end
 
-local function response(source, article, issues)
+local function response(source, article, issues, notice)
   issues = issues or {}
   return vim.json.encode({ version = 1, source_sha256 = vim.fn.sha256(source),
-    status = #issues > 0 and 'needs_review' or 'ready', article = article, issues = issues })
+    editorial_notice = notice, status = #issues > 0 and 'needs_review' or 'ready', article = article, issues = issues })
 end
 
 local first_callback
@@ -38,7 +38,7 @@ vim.system = function(cmd, opts, callback)
   first_callback = function()
     callback {
       code = 0,
-      stdout = response(opts.stdin, 'Feestelijk concert\n\nKAMPEN - Het concert begint om 20.00 uur.\n'),
+      stdout = response(opts.stdin, 'Feestelijk concert\n\nKAMPEN - Het concert begint om 20.00 uur.\n', nil, 'Overweeg wederhoor.'),
       stderr = '',
     }
   end
@@ -76,6 +76,13 @@ assert(
   vim.wait(1000, function() return vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1] == 'Feestelijk concert' end, 10),
   'neutraliteitsresultaat werd niet in de body geplaatst'
 )
+local notices = require('editorial_notice')
+local marks = vim.api.nvim_buf_get_extmarks(buf, notices.ns, 0, -1, { details = true })
+assert(#marks == 1 and marks[1][2] == 7)
+assert(marks[1][4].virt_lines[2][1][1] == 'Overweeg wederhoor.')
+assert(not post_rewrite_calls[1].document:find('wederhoor'))
+assert(not table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false)):find('wederhoor'))
+assert(notices.read('{"editorial_notice":"Controleer."}\n') == 'Controleer.')
 assert(#calls == 1, 'neutraliteitsactie startte niet exact één AI-call')
 assert(calls[1].cmd[2] == 'journalistiek_neutraliseren', 'verkeerde prompt gestart')
 assert(calls[1].cmd[3] == '--review-json', 'AN vraagt het getypeerde voorstel niet op')
@@ -165,7 +172,7 @@ local real_open, pending = review.open, nil
 review.open = function(options) pending = real_open(options); return pending end
 vim.system = function(_, opts, callback)
   callback { code = 0, stdout = response(opts.stdin,
-    edited_concert:gsub('20.00', '21.00'), { { code = 'times', message = 'Tijd veranderd: 20.00 naar 21.00.' } }), stderr = '' }
+    edited_concert:gsub('20.00', '21.00'), { { code = 'times', message = 'Tijd veranderd: 20.00 naar 21.00.' } }, 'Controleer de bron.'), stderr = '' }
   return { kill = function() end }
 end
 vim.api.nvim_set_current_buf(concert)
@@ -174,7 +181,16 @@ assert(vim.wait(1000, function() return pending ~= nil end, 10), 'controlevoorst
 assert(concert_result == table.concat(vim.api.nvim_buf_get_lines(concert, 0, -1, false), '\n'),
   'voorstel veranderde het origineel voordat het is beoordeeld')
 assert(#post_rewrite_calls == 2, 'voorstel startte te vroeg nacontroles')
+assert(#vim.api.nvim_buf_get_extmarks(concert, notices.ns, 0, -1, {}) == 0)
 pending.accept()
+local after_review = vim.api.nvim_buf_get_extmarks(concert, notices.ns, 0, -1, { details = true })
+assert(#after_review == 1 and after_review[1][4].virt_lines[2][1][1] == 'Controleer de bron.')
+local row = after_review[1][2]
+assert(vim.api.nvim_buf_get_lines(concert, row, row + 1, false)[1]:find('19.15 uur open.', 1, true))
+local file = vim.fn.tempname()
+vim.api.nvim_buf_call(concert, function() vim.cmd('silent noautocmd write! ' .. vim.fn.fnameescape(file)) end)
+assert(not table.concat(vim.fn.readfile(file)):find('Controleer de bron.', 1, true))
+vim.fn.delete(file)
 assert(#post_rewrite_calls == 3, 'overgenomen voorstel startte geen nacontrole')
 local accepted = table.concat(vim.api.nvim_buf_get_lines(concert, 0, -1, false), '\n')
 assert(accepted:find('21.00', 1, true) and accepted:find(table.concat(protected_sections, '\n'), 1, true),

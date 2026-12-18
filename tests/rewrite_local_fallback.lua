@@ -147,7 +147,9 @@ assert(selected_tasks[2].no_local_angle_marker == vim.NIL, 'test mist werkelijke
 local cli_stub = [[
 from unittest.mock import patch
 from texttools.ai_cli import main
-with patch('texttools.ai_cli.run_ai_edit', return_value='Regionale kop\n\n**OVERIJSSEL - Intro.**\n\nBody.'):
+import json
+result = dict(article='Regionale kop\n\n**OVERIJSSEL - Intro.**\n\nBody.', editorial_notice='Overweeg wederhoor.')
+with patch('texttools.ai_cli.run_ai_edit', return_value=json.dumps(result)):
     main()
 ]]
 vim.system = function(command, options, callback)
@@ -159,7 +161,8 @@ vim.system = function(command, options, callback)
 end
 for _, task in ipairs(selected_tasks) do
   local outcome
-  ai._edition_variant_runner(buf, task.code, source, function(ok, variant, err)
+  ai._edition_variant_runner(buf, task.code, source, function(ok, variant, err, _, notice)
+    assert(notice == 'Overweeg wederhoor.' and not variant:find('wederhoor'))
     outcome = { ok = ok, variant = variant, err = err }
   end, task)
   assert(vim.wait(1000, function() return outcome ~= nil end, 20), 'kranttaak bleef hangen')

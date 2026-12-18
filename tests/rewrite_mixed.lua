@@ -39,7 +39,7 @@ vim.system = function(command, opts, callback)
       table.insert(body, '')
       if i == 3 then table.insert(body, '**Projecten**'); table.insert(body, '') end
     end
-    callback { code = 0, stdout = table.concat(body, '\n'), stderr = '' }
+    callback { code = 0, stdout = table.concat(body, '\n'), stderr = vim.json.encode({ editorial_notice = 'Advies ' .. code }) }
     return { kill = function() end }
   end
   if command[2] == 'tussenkopjes' then error('losse tussenkopjesaanvraag') end
@@ -75,6 +75,9 @@ assert(general.name:find('De Swollenaer', 1, true))
 assert(streamer_calls == 3, 'streamer draaide niet één keer per unieke kranttekst')
 assert(text(entries.SW):find('> Een detail uit deze krantversie', 1, true), 'gedeelde streamer ontbreekt')
 for _, code in ipairs { 'B', 'D', 'SW' } do
+  local marks = vim.api.nvim_buf_get_extmarks(entries[code], require('editorial_notice').ns, 0, -1, { details = true })
+  assert(#marks == 1 and marks[1][4].virt_lines[2][1][1] == 'Advies ' .. code)
+  assert(not text(entries[code]):find('Advies', 1, true))
   local done = false
   review.sync(entries[code], true, function(ok) assert(ok); done = true end)
   wait(function() return done end)
