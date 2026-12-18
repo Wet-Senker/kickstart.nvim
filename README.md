@@ -37,7 +37,7 @@ er verschijnt geen resultatenbuffer in NeoVim. In de browser kun je zoeken,
 van bron wisselen, meer resultaten laden, AI-stock starten/importeren en
 **Gebruik deze foto** kiezen. Nogmaals `<leader>pf` heropent dezelfde sessie.
 Alleen als expliciet tekstalternatief bestaat `:PubbleFotoTekst`: daarin zijn
-`p` (browser), `b` (bron), Enter (kiezen), `s` (zoeken), `]p` (meer), `a`
+`o` of `p` (browser), `b` (bron), Enter (kiezen), `s` (zoeken), `]p` (meer), `a`
 (AI-stock), `i` (tags/import) en `q` (terug) beschikbaar.
 Op macOS openen tabs op de achtergrond. De foto's worden niet
 gedownload; alleen de browser kan cachen. Het oude archiefbijschrift wordt niet
@@ -248,7 +248,7 @@ Details: [schrijfprofielen](/Users/nickdevries/workspace/texttools/docs/schrijfp
 |---|---|
 | `<leader>z` | Rustige Zen-weergave met een bredere tekstkolom, zonder regelnummers, tekens in de marge of zichtbare witruimte. Markdown loopt alleen visueel om bij woordgrenzen; het bestand krijgt geen extra regeleinden. |
 | `<leader>ar` | Journalistiek herschrijven en krantgericht maken met AI. De bestaande prompt behoudt een al goede body en redigeert een ruwe bron; geen extra redactie-keuze. Bij meerdere bestemmingen volgt bij onderscheidende gebiedssignalen Gerichte varianten / Eén algemene versie met advies. Iedere unieke tekst komt direct uit het origineel; kranten met dezelfde tekst delen een reviewbuffer. Geen tussenrewrite of automatische streamer. Bevestigde 112-/agendacontext geeft natuurlijke zoekintentie in dezelfde call. Bestemmingen, bron en redactionele staart blijven beschermd. |
-| `<leader>ac` | Expliciet een bewerkbaar `## Kalender`-werkblok voorbereiden, ook na weigeren/verwijderen of bij weinig gegevens. Automatische doublure-/herkenningskeuzes blokkeren deze opdracht niet. Ontbrekende velden blijven leeg; AI probeert beschikbare gegevens aan te vullen. Publicatie controleert afzonderlijk op doublures en volledigheid. |
+| `<leader>ac` | Expliciet een bewerkbaar `## Kalender`-werkblok voorbereiden, ook na weigeren/verwijderen of bij weinig gegevens. Automatische doublure-/herkenningskeuzes blokkeren deze opdracht niet. Bij een online aanvulling opent `o` op de meldregel de bron in de browser. Zonder bruikbare bron blijft het veld leeg. Publicatie controleert afzonderlijk op doublures en volledigheid. |
 | `<leader>kA` | Plaats vanuit een gewone artikelbuffer uitsluitend het gecontroleerde `## Kalender`-item. Krant, websiteartikel, social en Teams worden niet verstuurd. De actie controleert eerst op doublures en schrijft ontvangen agenda-ID's direct terug, zodat opnieuw drukken geen dubbel item maakt. In een voorstel uit een bestaand websiteartikel blijft dezelfde leader dat item aan het bronartikel koppelen. |
 | *onderdeel van `<leader>ar`* | **Plaatsencontrole.** Wijzen plaatsen in de tekst naar kranten die nog niet gekozen zijn, dan volgt eenmalig de vraag of die mee moeten. Die vraag komt alleen wanneer de controle bij import niet heeft plaatsgevonden — een zelf getypte of geplakte buffer komt niet langs de importroute — of wanneer de tekst sindsdien naar andere kranten is gaan wijzen. Een provincie is context en levert geen voorstel op. |
 | `<leader>ao` | Tekstcheck: objectieve correcties en twijfelgevallen onder `## Suggesties`. |

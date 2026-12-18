@@ -37,7 +37,7 @@ local function start()
   reply(requests[#requests], { photos = { candidate }, candidates = { candidate },
     next_offset = 12, source = 'both', query_strategy = 2, editor_text = editor_text,
     fields = { source = 'both', subject = 'hond', place = 'Zwolle', exclude = '' } })
-  key('p')
+  key('o')
   local browse = requests[#requests]
   assert(browse.cmd[4] == 'browse')
   assert(vim.json.decode(browse.opts.stdin).photos[1].image_metadata_id == 731)

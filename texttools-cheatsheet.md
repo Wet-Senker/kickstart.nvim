@@ -102,7 +102,7 @@ pubble-batch > ~/Desktop/pubble-batch.log 2>&1 &
 | *automatisch bij import* | **Agenda-doublurecontrole** — vóór automatisch voorbereiden. `o` opent de geselecteerde versie, `m` bewaart geen doublure voor dit paar, `v` bereidt bewust toch voor, `n` gaat door met bewerken zonder agenda, `q` sluit de keuze en laat bewerken doorgaan zonder automatische agenda. Uit te zetten met `TEXTTOOLS_AGENDA_DOUBLURECHECK=0` |
 | `<leader>ao` | **Tekstcheck** — alleen taalfouten (spelling/grammatica); tekst blijft verder gelijk (twijfel → `## Suggesties`) |
 | `<leader>an` | **Opschonen + neutraliseren** — eerst zekere persbericht-/mailruis als volledige regels weg, daarna reclame/'u'-taal eruit + kop/lead publicatieklaar; rest zo dicht mogelijk bij origineel |
-| `<leader>ac` | Altijd een bewerkbaar kalenderwerkblok, ook na afwijzen/verwijderen en bij ontbrekende gegevens. Geen automatische doublurekeuze; wel controle vóór publicatie. Ontbrekende velden blijven leeg |
+| `<leader>ac` | Altijd een bewerkbaar kalenderwerkblok, ook na afwijzen/verwijderen en bij ontbrekende gegevens. Geen automatische doublurekeuze; wel controle vóór publicatie. Bij online aanvullingen opent `o` op de meldregel de bron. |
 | `<leader>at` | Twee kopopties, tussenkop vanaf 200 woorden bij een tweede onderwerp en ontbrekende streamer vanaf 306 woorden |
 | `<leader>af` | Facebook-post genereren — toont bewerkbare `## Facebook` sectie. Zijn er krantversies, dan vraagt hij op de bron of hij er voor iedere versie een maakt, elk uit de afgeronde tekst van die versie; in een krantbuffer alleen voor die versie |
 | `<leader>al` | LinkedIn-post genereren — toont bewerkbare `## LinkedIn` sectie; in een krantreview alleen voor die krant |

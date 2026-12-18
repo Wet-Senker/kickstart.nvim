@@ -486,7 +486,9 @@ render = function(s, data, cached_page)
       vim.keymap.set('n', key, fn, { buffer = s.buffer, silent = true, desc = desc })
     end
     map('<CR>', function() choose(s) end, 'Deze foto kiezen')
-    map('p', function() open_browser_choice(s) end, 'Alle voorbeelden in browser bekijken en kiezen')
+    for _, key in ipairs({ 'o', 'p' }) do
+      map(key, function() open_browser_choice(s) end, 'Alle voorbeelden in browser bekijken en kiezen')
+    end
     map('s', function() ask_query(s) end, 'Andere zoekwoorden')
     map('a', function() ai_prompt(s) end, 'Nieuwe AI-stockfoto maken via ChatGPT')
     map('i', function() ai_import(s) end, 'AI-fototags (opnieuw) openen en importeren')
@@ -517,7 +519,7 @@ render = function(s, data, cached_page)
   local has_more = type(s.next_offset) == 'number' or (s.photo_pages and (s.photo_page or 1) < #s.photo_pages)
   local source = data.source == 'stock' and "Stockfoto's" or data.source == 'images' and 'Beeldbank' or data.source == 'both' and 'Alle' or "Artikelfoto's"
   local route = type(data.query_count) == 'number' and (' · ' .. data.query_count .. ' zoekcombinaties') or ''
-  local controls = 'p: foto-overzicht | b: bron | s: zoeken | a: AI-stock | i: tags/import | Enter: kies | q: terug'
+  local controls = 'o/p: foto-overzicht | b: bron | s: zoeken | a: AI-stock | i: tags/import | Enter: kies | q: terug'
   if has_more then controls = controls .. ' | ]p: volgende pagina' end
   if (s.photo_page or 1) > 1 then controls = controls .. ' | [p: vorige pagina' end
   local lines = { 'Pubble-foto’s · pagina ' .. (s.photo_page or 1) .. ' · ' .. source .. ' · ' .. #s.photos .. ' gevonden' .. route,

@@ -30,6 +30,9 @@ for _, multiple in ipairs({ false, true }) do
       indent .. "location_name: " .. case[1],
       indent .. "city: Kampen",
       indent .. "calendar_body: " .. case[1],
+      indent .. "web_notes:",
+      indent .. "- 'Online aangevuld – controleer Tijd: 17:00 · Bron: https://podium.nl/event'",
+      indent .. "- 'Online aangevuld – controleer Stad: Kampen · Bron: https://podium.nl/zaal'",
       "---", "Artikelkop", "Artikeltekst met 't Kroegje en '' letterlijk.",
     })
     local before = vim.deepcopy(lines)
@@ -37,6 +40,8 @@ for _, multiple in ipairs({ false, true }) do
     assert(text:find("Locatie: " .. case[2], 1, true), "verkeerde YAML-locatie: " .. case[1] .. "\n" .. text)
     assert(text:find("Titel: " .. case[2], 1, true), "verkeerde YAML-titel: " .. case[1])
     assert(text:find("\n" .. case[2], 1, true), "verkeerde YAML-body: " .. case[1])
+    assert(text:find("\n" .. case[2] .. "\n<!-- Online aangevuld – controleer Tijd: 17:00 · Bron: https://podium.nl/event · o = openen -->"
+      .. "\n<!-- Online aangevuld – controleer Stad: Kampen · Bron: https://podium.nl/zaal · o = openen -->", 1, true), text)
     assert(vim.deep_equal(lines, before), "weergave heeft de bron gewijzigd")
   end
 end

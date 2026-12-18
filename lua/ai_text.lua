@@ -4125,7 +4125,7 @@ local function extract_calendar_frontmatter(lines)
           local key, val = line:match("^  ([%w_]+):%s*(.*)$")
           if key then
             list_key = nil
-            if (key == "recurrence_days" or key == "recurrence_excluded_dates" or key == "missing_event_fields")
+            if (key == "recurrence_days" or key == "recurrence_excluded_dates" or key == "web_notes" or key == "missing_event_fields")
                 and (val == "" or val == "[]") then
               fields[key] = {}
               if val == "" then list_key = key end
@@ -4183,7 +4183,7 @@ local function extract_calendar_items(lines)
             local key, val = line:match("^    ([%w_]+):%s*(.*)$")
             if key then
               list_key = nil
-              if (key == "recurrence_days" or key == "recurrence_excluded_dates" or key == "missing_event_fields" or key == "editions")
+              if (key == "recurrence_days" or key == "recurrence_excluded_dates" or key == "web_notes" or key == "missing_event_fields" or key == "editions")
                   and (val == "" or val == "[]") then
                 current[key] = {}
                 if val == "" then list_key = key end
@@ -4292,6 +4292,11 @@ local function build_calendar_section_lines(lines)
     if item.calendar_body and item.calendar_body ~= "" then
       table.insert(target, "")
       table.insert(target, item.calendar_body)
+    end
+    if type(item.web_notes) == "table" then
+      for _, note in ipairs(item.web_notes) do
+        table.insert(target, "<!-- " .. note .. " · o = openen -->")
+      end
     end
   end
 
@@ -4780,7 +4785,7 @@ function _run_articlemeta_calendar(buf, explicit_request)
   local calendar_tick = { article_body = editorial_body_text(lines) }
   local generation = vim.b[buf].calendar_request_generation
   vim.b[buf].calendar_request_source = input
-  local command = { articlemeta, '--calendar' }
+  local command = { articlemeta, '--calendar', '--calendar-web-search' }
   if explicit_request then command[#command + 1] = '--calendar-explicit' end
   ai_system(command, { text = true, stdin = input }, function(result)
     notifications.schedule(function()
@@ -5540,6 +5545,17 @@ vim.api.nvim_create_autocmd("BufReadPost", {
   pattern = import_patterns,
   callback = function(ev) schedule_article_autodetect(ev.buf) end,
 })
+-- Ook oudere meldingen zonder toetshint blijven bruikbaar. Lokale
+-- menutoetsen hebben voorrang en gewone tekst behoudt de ingebouwde o.
+vim.keymap.set("n", "o", function()
+  local line = vim.api.nvim_get_current_line()
+  local url = line:match("^%s*<!%-%- Online aangevuld .- · Bron: (https?://[^%s<>]+) %-%->%s*$")
+    or line:match("^%s*<!%-%- Online aangevuld .- · Bron: (https?://[^%s<>]+) · o = openen %-%->%s*$")
+  if not url then return "o" end
+  vim.schedule(function() require("ordered_browser").open_urls({ url }) end)
+  return ""
+end, { expr = true, desc = "Kalenderbron openen op de meldregel, elders een regel invoegen" })
+
 require("user_dialog").keymap("n", "<leader>ac", M.articlemeta_calendar_buffer, {
   desc = "Kalendergegevens maken en ter controle tonen",
 })
